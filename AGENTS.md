@@ -6,7 +6,7 @@ Build a reproducible, evidence-first lab for independent researchers working on 
 
 **Current state: planning and scaffold only.** Do not describe the project as a functional research engine. Start implementation in the following order: architecture decisions, project/evidence persistence, stage transitions, deterministic scientific fixtures, then a local dashboard. Do not build all provider integrations or publication connectors in the first sprint.
 
-Read `README.md`, `docs/ARCHITECTURE.md`, `docs/RESEARCH_PROTOCOL.md`, `docs/DISCOVERY_ENGINE.md`, `docs/DASHBOARD.md`, `docs/AGENT_ROLES.md`, `docs/PUBLICATION.md`, and `docs/ASTRA_HANDOFF.md` before implementing. Where design documents conflict, raise an architecture decision and resolve it before changing interfaces.
+Read `README.md`, `docs/ARCHITECTURE.md`, `docs/RESEARCH_PROTOCOL.md`, `docs/DISCOVERY_ENGINE.md`, `docs/DASHBOARD.md`, `docs/AGENT_ROLES.md`, `docs/PUBLICATION.md`, `docs/COMMUNITY_PORTAL.md`, and `docs/ASTRA_HANDOFF.md` before implementing. Where design documents conflict, raise an architecture decision and resolve it before changing interfaces.
 
 ## Non-negotiable engineering and research rules
 
@@ -19,6 +19,7 @@ Read `README.md`, `docs/ARCHITECTURE.md`, `docs/RESEARCH_PROTOCOL.md`, `docs/DIS
 - No external writes or paper submissions from suggested text. Local export is not publication; any later submission requires an explicit human decision, licensing/privacy checks, and venue policy compliance.
 - Make costs and provider choice transparent. Do not assume an end-user subscription includes an API entitlement. Use test doubles until a provider is configured.
 - Never commit `.env`, lab databases, credentials, user research records, personal data, or unlicensed source full text. The upstream repo must contain only reusable code, docs, and redistributable examples.
+- The public community catalogue contains only deliberately released, rights-cleared public metadata after human review. A public listing is not independent verification or peer review. Portal imports are data-only and do not expand the local lab's permissions.
 
 ## Implementation practice
 

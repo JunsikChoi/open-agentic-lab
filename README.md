@@ -33,6 +33,7 @@ flowchart TD
 | Scientific execution | Reviewed isolated deterministic analyses, provenance, metrics, independent evaluation and failure records |
 | Web dashboard | Portfolio, research timelines, discovery, evidence lineage, jobs, model costs and approval queue |
 | Dissemination | Traceable local manuscript and reproducibility package for a human to review and publish manually |
+| Public community portal | Curated open problem catalogue, opt-in research attempts, reviewed results, replication links and external publication index |
 
 Initial research areas include observational astronomy, hydrology, climate and environmental observation, and ordinary energy/building measurements. Domain packs must be reviewed for scientific validity, data permissions and responsible scope; this is not an unrestricted autonomous research or tool-execution system.
 
@@ -47,6 +48,7 @@ Initial research areas include observational astronomy, hydrology, climate and e
 | [Agent roles](docs/AGENT_ROLES.md) | Role boundaries, model routing, budgets and evaluation |
 | [Dashboard specification](docs/DASHBOARD.md) | Screens, layouts, observability and proposed API |
 | [Publication](docs/PUBLICATION.md) | Manuscript, reproducibility bundle and manual release decisions |
+| [Community portal](docs/COMMUNITY_PORTAL.md) | Public research opportunities, participant journeys, result index, moderation and local-lab integration |
 | [Roadmap](docs/ROADMAP.md) | Milestones and definition of done |
 | [Project JSON Schema](schemas/research-project.schema.json) | Proposed versioned interchange contract |
 | [Example research opportunities](examples/opportunities.json) | Five source-backed candidate questions; not certified novel findings |
@@ -58,7 +60,9 @@ Initial research areas include observational astronomy, hydrology, climate and e
 open-agentic-lab/
 ├── apps/
 │   ├── api/             API boundary (planned)
-│   └── dashboard/       Web control room (planned)
+│   ├── dashboard/       Private web control room (planned)
+│   └── portal/          Public research catalogue (planned)
+├── catalog/             Reviewed public-only problem and result index (planned)
 ├── packages/
 │   ├── research_core/   Research state and evidence (planned)
 │   ├── discovery/       Opportunity intake (planned)
@@ -84,6 +88,8 @@ cd open-agentic-lab
 Start with [the implementation handoff](docs/ASTRA_HANDOFF.md). There is no runtime command yet. `.env.example` documents proposed configuration keys, not a working configuration loader.
 
 The **public framework** and a **personal lab instance** are separate. Your model configuration, data, unpublished research, private notes and results belong in private local storage or an independent private repository. A GitHub fork of a public repository is public. Ordinary lab users should be able to follow upstream releases without publishing their research or maintaining their own fork.
+
+The planned public portal adds an optional third layer: anyone can browse curated research questions by domain, download a versioned brief, work on it privately, or propose a new question. Contributors may manually share reviewed positive, negative or inconclusive results, reproducibility materials and verified publication links. The portal is an index and collaboration surface, not a hosted lab or scientific peer-review authority. See [the portal design](docs/COMMUNITY_PORTAL.md).
 
 ## Contributing and license
 

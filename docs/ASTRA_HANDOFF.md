@@ -64,6 +64,13 @@ First choose a single implementation stack and record decisions in short ADRs. D
 - Develop a reviewable research package: versioned methods, data manifest and license notes, results, reproducibility instructions, limitations, disclosure of AI assistance, claim-to-evidence references and local manuscript.
 - Acceptance: an independent reproducer can inspect the package and re-run the declared method. External specialist review and publisher acceptance are separately recorded by humans, never inferred.
 
+### Parallel portal track — public problem and research result catalogue
+
+- See [COMMUNITY_PORTAL.md](COMMUNITY_PORTAL.md). Start with a static public site in `apps/portal/`, seeded with reviewed, clearly labeled candidates and an honest empty results view. Include field filters, problem detail pages, versioned downloadable briefs, and contribution guidance.
+- Keep the public `catalog/` separate from every private lab. No backend or hosted agent execution is required for the initial public site. Public contributions are manually reviewed in pull requests; no automatic uploads or claims of peer review.
+- Once the local evidence workflow is ready, define versioned, data-only problem-brief and sanitized result-manifest interchange. Support explicit human import/export; allow independent attempts and replications of the same question, including negative or inconclusive results. Do not sync lab databases or credentials.
+- Acceptance: public users can understand the research gap, data sources and verification criteria, retrieve a brief, view actual result metadata and external publication status, and propose a new question or rights-cleared result without exposing private research. Only reviewed records appear publicly. Keep public inclusion, scientific validation and publication distinct. The private lab remains usable without the portal.
+
 ## Explicit non-goals for v0.1
 
 - A universally capable autonomous agent that discovers a question, uses arbitrary tools, runs unreviewed experiments, and publishes without human approval.

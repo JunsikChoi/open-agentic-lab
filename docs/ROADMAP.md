@@ -11,6 +11,7 @@ All runtime features below are planned. The repository currently contains specif
 | v0.4 — Discovery | Bounded source metadata search and candidate triage | Deduplication, missing-data and novelty uncertainty handled; no auto-start |
 | v0.5 — Model assistance | Mock and selected live provider adapters, structured role suggestions, usage logging | Explicit opt-in, offline tests, limited context and human approval gates |
 | v0.6 — Empirical pilots | Two real, rights-cleared studies and reproducible study packages | Independent validation attempts and accurate limitations, including null results |
+| Independent portal track P0–P2 | Static domain-organized problem explorer, reviewed contributions and results archive | Versioned briefs, honest empty/results states, human-reviewed result metadata; no public lab data or agent execution |
 | Later | Reviewed domain packs, community contributions, release packaging and safe self-hosting | Each pack specifies data rights, testable metrics, verified methods and controls |
 
 ## Research pilots
@@ -19,6 +20,8 @@ All runtime features below are planned. The repository currently contains specif
 2. CAMELS-KR out-of-basin hydrology evaluation using actual observed flow and block holdouts rather than reconstruction targets.
 
 Additional candidates are in `examples/opportunities.json`. Start small. The software is useful even if a study yields no new finding.
+
+The public research portal can be launched independently of provider integrations and later grow with actual research outcomes. Start with static hosting and human-reviewed catalogue files; defer accounts, hosted research, and more complex infrastructure until there is demonstrated demand. See [the community portal design](COMMUNITY_PORTAL.md).
 
 ## Non-goals
 
