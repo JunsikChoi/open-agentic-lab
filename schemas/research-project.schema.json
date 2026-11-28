@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-agentic-lab:research-project:proposal:v0.1",
+  "title": "Open Agentic Lab — proposed project record",
+  "description": "Planning-only record envelope. Structural validation establishes neither authorization nor scientific validity. Gate decisions require human review.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "domain", "question", "revision", "stage", "status", "evidence_level", "created_at", "updated_at", "artifacts", "datasets", "decisions", "approval"],
+  "properties": {
+    "id": { "$ref": "#/$defs/id" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "domain": {
+      "enum": ["observational_astronomy", "hydrology", "climate_science", "environmental_monitoring", "energy_data", "civilian_manufacturing_metrology"]
+    },
+    "question": { "type": "string", "minLength": 1, "maxLength": 1000 },
+    "revision": { "type": "integer", "minimum": 1 },
+    "stage": { "$ref": "#/$defs/stage" },
+    "status": { "enum": ["draft", "review_pending", "changes_requested", "paused", "rejected", "approved"] },
+    "evidence_level": { "enum": ["L0", "L1", "L2", "L3", "L4", "L5"] },
+    "created_at": { "$ref": "#/$defs/timestamp" },
+    "updated_at": { "$ref": "#/$defs/timestamp" },
+    "artifacts": { "type": "array", "items": { "$ref": "#/$defs/artifact" } },
+    "datasets": { "type": "array", "items": { "$ref": "#/$defs/dataset" } },
+    "decisions": { "type": "array", "items": { "$ref": "#/$defs/decision" } },
+    "approval": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/local_export_approval" }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "approved" } } },
+      "then": {
+        "properties": {
+          "stage": { "const": "ready" },
+          "approval": { "$ref": "#/$defs/local_export_approval" }
+        }
+      },
+      "else": { "properties": { "approval": { "type": "null" } } }
+    }
+  ],
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "stage": {
+      "enum": ["literature", "hypothesis", "data", "analysis", "validation", "manuscript", "review", "ready"]
+    },
+    "artifact_reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sha256"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "project_id", "revision", "stage", "kind", "producer", "created_at", "sha256", "content_uri", "depends_on", "supersedes", "evidence_class", "review_state"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "project_id": { "$ref": "#/$defs/id" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "stage": { "$ref": "#/$defs/stage" },
+        "kind": {
+          "enum": ["source_ledger", "study_protocol", "dataset_manifest", "analysis_record", "validation_report", "manuscript", "review_record", "decision_record", "illustration"]
+        },
+        "producer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name"],
+          "properties": {
+            "kind": { "enum": ["human", "approved_method", "model"] },
+            "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "version": { "type": "string", "maxLength": 120 }
+          }
+        },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "content_uri": {
+          "type": "string", "minLength": 1, "maxLength": 500,
+          "description": "Local content reference. Never automatically fetched, evaluated, or executed."
+        },
+        "depends_on": {
+          "type": "array", "items": { "$ref": "#/$defs/artifact_reference" }
+        },
+        "supersedes": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/artifact_reference" }]
+        },
+        "evidence_class": {
+          "enum": ["source", "measurement", "computed_result", "model_suggestion", "demo", "human_decision"]
+        },
+        "review_state": {
+          "enum": ["pending", "accepted", "changes_requested", "rejected", "stale"],
+          "description": "Derived snapshot of human decision records, not a mutable content field."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "producer": { "properties": { "kind": { "const": "model" } } } } },
+          "then": { "properties": { "evidence_class": { "const": "model_suggestion" } } }
+        }
+      ]
+    },
+    "dataset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "provider", "source_url", "original_identifier", "accessed_at", "license", "version", "sha256", "row_count", "observation_type", "quality_limits"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "kind": { "enum": ["demo", "public"] },
+        "provider": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "source_url": { "type": ["string", "null"], "format": "uri" },
+        "original_identifier": { "type": "string", "maxLength": 300 },
+        "accessed_at": { "$ref": "#/$defs/timestamp" },
+        "license": { "type": "string", "maxLength": 300 },
+        "version": { "type": "string", "maxLength": 120 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "row_count": { "type": "integer", "minimum": 0 },
+        "observation_type": { "enum": ["observed", "simulated", "reconstructed", "predicted", "mixed"] },
+        "quality_limits": { "type": "array", "items": { "type": "string", "maxLength": 1000 } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "demo" } } },
+          "then": { "properties": { "observation_type": { "const": "simulated" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "public" } } },
+          "then": {
+            "properties": {
+              "source_url": { "type": "string", "format": "uri" },
+              "license": { "minLength": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_id", "expected_revision", "from_stage", "to_stage", "gate", "decision", "reviewer", "created_at", "rationale", "artifacts", "outcome"],
+      "properties": {
+        "project_id": { "$ref": "#/$defs/id" },
+        "expected_revision": { "type": "integer", "minimum": 1 },
+        "from_stage": { "$ref": "#/$defs/stage" },
+        "to_stage": { "$ref": "#/$defs/stage" },
+        "gate": { "enum": ["G1", "G2", "G3", "G4", "G5", "G6", "G7"] },
+        "decision": { "enum": ["accepted", "changes_requested", "rejected", "paused"] },
+        "reviewer": { "$ref": "#/$defs/id" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "rationale": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "artifacts": { "type": "array", "items": { "$ref": "#/$defs/artifact_reference" } },
+        "outcome": { "enum": ["supportive", "contradictory", "inconclusive", "not_evaluated"] }
+      }
+    },
+    "local_export_approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "approved_by", "approved_at", "note", "draft_sha256", "scope"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 1 },
+        "approved_by": { "$ref": "#/$defs/id" },
+        "approved_at": { "$ref": "#/$defs/timestamp" },
+        "note": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "draft_sha256": { "$ref": "#/$defs/sha256" },
+        "scope": { "const": "local_export_only" }
+      }
+    }
+  }
+}

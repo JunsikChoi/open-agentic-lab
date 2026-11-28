@@ -1,0 +1,44 @@
+# Python bytecode and build products
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.coverage
+.pytest_cache/
+.mypy_cache/
+node_modules/
+.next/
+.turbo/
+coverage/
+
+# Local environments and project-specific settings
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Private lab data and artifacts (use a separate controlled workspace)
+.lab/
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-wal
+*.db-shm
+data/
+outputs/
+artifacts/
+exports/
+uploads/
+
+# Editor/OS files
+.DS_Store
+.idea/
+.vscode/
