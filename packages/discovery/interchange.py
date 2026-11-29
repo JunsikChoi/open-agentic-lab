@@ -56,7 +56,7 @@ TOKEN = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 METRIC = re.compile(r"[a-z][a-z0-9_]{0,63}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 # Markup, script and local-resource payloads are refused rather than escaped or rewritten.
-MARKUP = re.compile(r"<\s*[A-Za-z!/?]|&#|&[A-Za-z]+;|javascript\s*:|vbscript\s*:|\bdata:[a-z]+/[a-z0-9.+-]+[;,]"
+MARKUP = re.compile(r"<[A-Za-z!/?]|&#|&[A-Za-z]+;|javascript\s*:|vbscript\s*:|\bdata:[a-z]+/[a-z0-9.+-]+[;,]"
                     r"|\bfile:/",
                     re.IGNORECASE)
 LOCAL_PATH = re.compile(

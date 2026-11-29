@@ -251,6 +251,12 @@ class ManifestValidationTests(unittest.TestCase):
         for name, record in cases.items():
             with self.subTest(name), self.assertRaises(LabError):
                 validate_public_result_manifest(record)
+        for text in ("Template MAE < flat-null MAE on 3 of 4 objects", "p < 0.05", "a<0.5", "R&D effort"):
+            with self.subTest(text):
+                validate_public_result_manifest(sample_manifest(limitations=[text]))
+        for text in ("<script>x</script>", "</b>", "<img src=x>", "&#60;script", "file:///etc/passwd"):
+            with self.subTest(text), self.assertRaises(LabError):
+                validate_public_result_manifest(sample_manifest(limitations=[text]))
         retracted = revise_public_result_status(good, status="retracted", status_note="Invented retraction.")
         self.assertEqual((retracted["status"], retracted["outcome"]), ("retracted", "contradictory"))
         with self.assertRaises(LabError):

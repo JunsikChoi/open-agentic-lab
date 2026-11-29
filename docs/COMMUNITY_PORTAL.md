@@ -121,8 +121,10 @@ also gets a detail page (`result-<id>.html`, `result-<id>.ko.html`) with:
 - the canonical JSON download (`result-<id>.json`).
 
 Candidate pages list every linked entry, including negative and retracted ones. Without
-`results_dir`, or with an empty directory, the output is identical to P0. The `python -m apps.portal`
-`--results` flag is pending integration. Verify with
+`results_dir`, or with an empty directory, every page except the updated contribution guide and
+stylesheet is byte-identical to P0, including the empty results index. The `python -m apps.portal`
+`--results` flag and a committed results directory are pending integration, so a merged manifest
+does not yet appear on a site built from the command line. Verify with
 `python3 -m unittest -v tests.test_interchange tests.test_portal_languages tests.test_discovery`.
 
 ## Vision

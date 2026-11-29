@@ -51,6 +51,10 @@ Before merging, a maintainer:
 
 A listing is catalogue curation, not peer review or independent verification.
 
+The results directory location and the `python -m apps.portal --results` flag
+are pending integration. Until then a merged manifest is rendered only by
+calling `build(output, results_dir=...)` directly.
+
 Corrections and retractions never delete an entry. To correct, add a new
 manifest with `supersedes_manifest_id` and a `status_note`, and mark the
 earlier one `corrected` with its own note. To retract, set `status:
