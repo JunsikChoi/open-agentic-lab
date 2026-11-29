@@ -5,6 +5,7 @@ import {
   fieldName,
   formatDateTime,
   OUTCOMES_LABEL,
+  REPRODUCTION_OUTCOME_LABEL,
   roleName,
   STANDINGS_LABEL,
   stageName,
@@ -52,6 +53,21 @@ export function RecordDrawer({
       refs.push({ id: payload[key].id, rel: key })
     }
   }
+  for (const key of ['retry_of', 'reservation_id'] as const) {
+    if (typeof payload[key] === 'string' && byId.has(payload[key])) {
+      refs.push({ id: payload[key], rel: key })
+    }
+  }
+  if (Array.isArray(payload.content?.claims)) {
+    for (const c of payload.content.claims) {
+      for (const eid of c?.evidence_ids ?? []) {
+        if (typeof eid === 'string' && byId.has(eid)) refs.push({ id: eid, rel: 'supports' })
+      }
+      for (const cid of c?.counter_evidence_ids ?? []) {
+        if (typeof cid === 'string' && byId.has(cid)) refs.push({ id: cid, rel: 'contradicts' })
+      }
+    }
+  }
 
   return (
     <div
@@ -85,7 +101,11 @@ export function RecordDrawer({
                   ? `${payload.gate} · ${statusName(payload.decision, lang)}`
                   : record.kind === 'provider_run' || record.kind === 'provider_reservation'
                     ? `${roleName(payload.role, lang)} · ${statusName(payload.status, lang)}`
-                    : record.kind}
+                    : record.kind === 'reproduction_report'
+                      ? `${t(lang, '독립 재현 보고서', 'Independent Reproduction Report')} · ${
+                          REPRODUCTION_OUTCOME_LABEL[payload.outcome]?.[lang] ?? payload.outcome ?? ''
+                        }`
+                      : record.kind}
             </h2>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span>{formatDateTime(record.created_at, lang)}</span>
@@ -192,6 +212,68 @@ export function RecordDrawer({
           {/* Analysis Run Metrics & Charts */}
           {record.kind === 'run' && payload.result && (
             <AnalysisMetricsChart result={payload.result} evidenceClass={payload.evidence_class} lang={lang} />
+          )}
+
+          {/* Independent Reproduction Report Details */}
+          {record.kind === 'reproduction_report' && (
+            <div className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/50 p-4 dark:border-teal-900/70 dark:bg-teal-950/25">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-teal-900 dark:text-teal-200">
+                  {t(lang, '독립 재현 결과', 'Independent Reproduction Outcome')}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone={statusTone(payload.outcome)}>
+                    {REPRODUCTION_OUTCOME_LABEL[payload.outcome]?.[lang] ?? payload.outcome}
+                  </Badge>
+                  <Badge tone={payload.independent_data ? 'verified' : 'attention'}>
+                    {payload.independent_data
+                      ? t(lang, '독립 데이터 사용', 'Independent Data')
+                      : t(lang, '동일 데이터 재실행', 'Same Dataset')}
+                  </Badge>
+                </div>
+              </div>
+              <dl className="grid gap-2 text-xs sm:grid-cols-2">
+                <div>
+                  <dt className="text-[10px] uppercase tracking-wider text-slate-500">
+                    {t(lang, '재현 수행자', 'Reproducer')}
+                  </dt>
+                  <dd className="mt-0.5 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                    {payload.reproducer ?? '—'}
+                  </dd>
+                </div>
+                {payload.method_sha256 && (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-wider text-slate-500">Method SHA-256</dt>
+                    <dd className="mt-0.5">
+                      <HashChip hash={payload.method_sha256} />
+                    </dd>
+                  </div>
+                )}
+                {payload.dataset_sha256 && (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-wider text-slate-500">Dataset SHA-256</dt>
+                    <dd className="mt-0.5">
+                      <HashChip hash={payload.dataset_sha256} />
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              {payload.notes && (
+                <p className="rounded-lg border border-teal-200/70 bg-white/80 p-3 text-xs leading-5 text-slate-700 dark:border-teal-900/60 dark:bg-slate-900/60 dark:text-slate-200">
+                  {payload.notes}
+                </p>
+              )}
+              {payload.metrics && Object.keys(payload.metrics).length > 0 && (
+                <div className="rounded-lg border border-teal-200/70 bg-white/80 p-3 font-mono text-[11px] dark:border-teal-900/60 dark:bg-slate-900/60">
+                  {Object.entries(payload.metrics).map(([k, v]) => (
+                    <div key={k} className="flex items-center justify-between py-0.5">
+                      <span className="text-slate-500">{k}</span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">{String(v)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Error Display */}

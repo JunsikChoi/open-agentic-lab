@@ -35,9 +35,27 @@ make ui-build
 - `/` — Workspace overview: KPI strip, prioritized next-action queue, observational input readiness & coverage bars, G1–G7 portfolio table, and recent runs.
 - `/discover` — 2-pane Discovery Explorer with KO/EN search, 5-dimension feasibility chart, private triage history, Accept/Defer/Decline modals, and Crossref bounded metadata cache viewer/refresh.
 - `/projects` — Filterable research registry and New Study creation modal.
-- `/projects/:id` — Interactive Project Workbench with G1–G7 pipeline stepper, schema-guided stage submission forms (with synthetic fixture and CAMELS-KR pilot templates), human gate review panel, isolated analysis runner + metric comparison charts, bounded agent role assistant (mock or explicit local `llama.cpp`), interactive SVG Provenance DAG + accessible table, immutable record inspector drawer, manuscript viewer, and local bundle export.
+- `/projects/:id` — Interactive Project Workbench with:
+  - Visual G1–G7 pipeline stepper and 409 stale-revision conflict recovery banner (`Reload Latest State`)
+  - Schema-guided stage submission forms (with synthetic fixture and CAMELS-KR pilot templates plus optional structured multi-claim editor at G6)
+  - Human gate review panel and isolated analysis runner + metric comparison charts (with explicit confirmation support for reserved-basin evaluation when available)
+  - Dedicated **Run Compare** tab for side-by-side comparison of 2+ immutable runs across revisions (zero-baseline grouped SVG bar chart, exact metric Δ table, method SHA-256, conspicuous `SYNTHETIC DEMO` warnings, and provider run telemetry with truthful `Unknown` cost/tokens and `retry_of` links)
+  - Bounded agent role assistant (`mock` or explicit local `llama.cpp`) and progressive Independent Reproduction / L3 card
+  - Interactive SVG Provenance DAG (with zoom/reset controls, upstream/downstream hover lineage highlight, and `reproduces` / `contradicts` edge colors) + keyboard-accessible table view
+  - Immutable record inspector drawer, manuscript viewer with Claim-Evidence Review Table, and local bundle export (`synthetic_software_walkthrough` / `empirical_local_bundle`)
 - `/reviews` — Cross-project human review and approval queue.
 - `/inputs` — Pinned source verification, observation coverage charts, and project dataset manifests.
 - `/runs` — Cross-project analysis and agent run telemetry plus role quotas.
 - `/activity` — Append-only cross-project audit log.
 - `/settings` — Local operator identity, private storage details, permitted domains, and manual `llama.cpp` health probe.
+- **Global Command Palette (`Ctrl+K` / `⌘K`)** — Keyboard-first quick jump across projects, candidate briefs, views, theme toggle, and KO/EN language switcher.
+
+## Verification
+
+```bash
+# Typecheck and rebuild static bundle
+cd apps/dashboard/web && npm run typecheck && npm run build
+
+# Python unit/API checks, lint, and full real-Chromium E2E verification (ephemeral port 0)
+make check && make lint && python3 -m tests.browser_smoke
+```

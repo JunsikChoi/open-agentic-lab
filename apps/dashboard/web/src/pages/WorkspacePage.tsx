@@ -210,7 +210,7 @@ export function WorkspacePage() {
       {/* Two-Column Operational Split */}
       <div className="grid gap-5 lg:grid-cols-12">
         {/* Attention Queue & Recent Activity */}
-        <div className="space-y-5 lg:col-span-7">
+        <div className="min-w-0 space-y-5 lg:col-span-7">
           <Panel
             title={t(lang, '다음 결정 및 주의 대기열', 'Next Actions & Attention Queue')}
             subtitle={t(lang, '현재 연구자의 판단이나 실행이 필요한 항목', 'Items currently awaiting operator action or gate review')}
@@ -323,7 +323,7 @@ export function WorkspacePage() {
         </div>
 
         {/* Prepared Input Readiness */}
-        <div className="lg:col-span-5">
+        <div className="min-w-0 lg:col-span-5">
           <Panel
             title={t(lang, '관측 자료 준비 현황', 'Observational Input Readiness')}
             subtitle={t(lang, '고정된 SHA-256 원본 검증 및 관측 커버리지', 'Pinned SHA-256 source checks and observation coverage')}

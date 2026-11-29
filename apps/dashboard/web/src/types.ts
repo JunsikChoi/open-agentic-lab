@@ -208,13 +208,45 @@ export interface StageState {
 }
 
 export interface AnalysisMethodStatus {
-  id: 'fixture' | 'camels-run'
+  id: 'fixture' | 'camels-run' | 'camels-eval-reserved' | string
   method_id: string
   label_en: string
   label_ko: string
   eligible: boolean
   reason: string | null
   evidence_class: string
+  requires_reserved_confirmation?: boolean
+}
+
+export type ClaimType = 'descriptive' | 'predictive' | 'causal' | 'novelty' | 'methodological'
+export type ClaimStatus = 'supported' | 'qualified' | 'contradicted' | 'insufficient'
+
+export interface StructuredClaim {
+  id: string
+  text: string
+  claim_type: ClaimType | string
+  evidence_ids: string[]
+  counter_evidence_ids: string[]
+  status: ClaimStatus | string
+  limitations: string
+  evidence_records?: LabRecord[]
+  counter_evidence_records?: LabRecord[]
+}
+
+export type ReproductionOutcome = 'reproduced' | 'partially_reproduced' | 'failed' | 'contradictory'
+
+export interface ReproductionReport {
+  id: string
+  revision?: number
+  reproducer: string
+  method_sha256: string
+  dataset_sha256: string
+  outcome: ReproductionOutcome | string
+  metrics?: Record<string, number | string | null>
+  notes: string
+  independent_data: boolean
+  created_at?: string
+  sha256?: string
 }
 
 export interface EligibleRole {
@@ -293,10 +325,14 @@ export interface ProjectWorkbench {
     can_approve: boolean
     can_export: boolean
     reason: string | null
+    kind?: 'synthetic_software_walkthrough' | 'empirical_local_bundle' | string | null
+    bundle_kind?: 'synthetic_software_walkthrough' | 'empirical_local_bundle' | string | null
   }
   available_role: EligibleRole | null
   templates: Record<string, Record<string, any>>
   records: LabRecord[]
+  claims?: StructuredClaim[]
+  reproductions?: ReproductionReport[]
   graph: {
     nodes: GraphNode[]
     edges: GraphEdge[]

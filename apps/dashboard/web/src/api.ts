@@ -179,9 +179,31 @@ export function reviseStage(
 
 export function runAnalysis(
   projectId: string,
-  input: { revision: number; actor: string; method: 'fixture' | 'camels-run' },
+  input: {
+    revision: number
+    actor: string
+    method: 'fixture' | 'camels-run' | 'camels-eval-reserved' | string
+    confirm_reserved_once?: boolean
+  },
 ): Promise<any> {
   return postJson(`/api/v1/projects/${encodeURIComponent(projectId)}/analyze`, input, 'analyze')
+}
+
+export function recordReproduction(
+  projectId: string,
+  input: {
+    revision: number
+    actor: string
+    reproducer: string
+    method_sha256: string
+    dataset_sha256: string
+    outcome: 'reproduced' | 'partially_reproduced' | 'failed' | 'contradictory'
+    metrics: Record<string, number>
+    notes: string
+    independent_data: boolean
+  },
+): Promise<any> {
+  return postJson(`/api/v1/projects/${encodeURIComponent(projectId)}/reproductions`, input, 'repro')
 }
 
 export function invokeRoleSuggestion(
@@ -207,6 +229,6 @@ export function approveLocalExport(
 export function exportLocalBundle(
   projectId: string,
   input: { revision: number },
-): Promise<{ path: string; sha256: string; bytes: number; scope: string }> {
+): Promise<{ path: string; sha256: string; bytes: number; scope: string; kind?: string }> {
   return postJson(`/api/v1/projects/${encodeURIComponent(projectId)}/export`, input, 'export')
 }
