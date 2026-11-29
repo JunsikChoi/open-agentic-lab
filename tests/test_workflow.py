@@ -329,7 +329,7 @@ class ClaimAndReproductionTests(JournalCase):
         self.assertEqual(report["evidence_class"], "demo")
         self.assertTrue(report["current_lineage"])
         edge = {(e["from"], e["to"], e["relation"]) for e in wb["graph"]["edges"]}
-        self.assertIn((report["id"], run["id"], "reproduces"), edge)
+        self.assertIn((run["id"], report["id"], "reproduces"), edge)
         self.assertEqual(wb["records"][-1]["standing"], "current_lineage")
 
     def test_reproduction_validation(self):

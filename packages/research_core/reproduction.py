@@ -13,8 +13,8 @@ from workers.fixture import FixtureError, run_fixture
 
 from . import evidence
 from .protocol import (
-    ARTIFACT_KINDS, OUTCOMES, REPRODUCTION_OUTCOMES, STAGES, evidence_record_error, json_digest, record_ref,
-    validate_content, validate_fixture_inputs, validate_text,
+    ARTIFACT_KINDS, OUTCOMES, REPRODUCTION_FIELDS, REPRODUCTION_OUTCOMES, STAGES, evidence_record_error,
+    json_digest, record_ref, validate_content, validate_fixture_inputs, validate_reproduction, validate_text,
 )
 from .store import LabError
 
@@ -167,8 +167,12 @@ def _verify_empirical_run(body: dict, inputs: dict) -> None:
     data = inputs["data"]["payload"]["content"]
     protocol = inputs["hypothesis"]["payload"]["content"]
     method = result["method"]
-    _empirical_check(body["evidence_class"] not in ("demo", None) and result["evidence_class"] == body["evidence_class"],
-                     "analysis evidence class")
+    ec = body.get("evidence_class")
+    _empirical_check(
+        isinstance(ec, str) and bool(ec.strip()) and ec not in ("demo", "model_suggestion", "human_record")
+        and result["evidence_class"] == ec,
+        "analysis evidence class",
+    )
     _empirical_check(data["kind"] == "public" and data["observation_type"] == "observed"
                      and data["sha256"] == result["dataset_sha256"], "frozen dataset identity")
     _empirical_check(protocol["study_type"] != "illustrative" and protocol["method_id"] == method["id"],
@@ -208,22 +212,40 @@ def _verify_empirical(bundle: dict) -> dict:
         check(isinstance(contents[field], list), f"{field} list")
         for record in contents[field]:
             kind = record.get("kind") if isinstance(record, dict) else None
-            check(isinstance(kind, str) and (kind in kinds if kinds else evidence_record_error(record) is None),
-                  f"{field} record kind")
+            if kinds is not None:
+                valid_kind = isinstance(kind, str) and kind in kinds
+            else:
+                valid_kind = (
+                    isinstance(kind, str)
+                    and kind not in ("reproduction_report", "reserved_evaluation")
+                    and evidence_record_error(record) is None
+                )
+            check(valid_kind, f"{field} record kind")
             _record(record, kind, project_id, used_ids, check)
             check(record["revision"] <= permit["content_revision"], f"{field} record revision")
             extras.append(record)
+    run_dataset_sha = (run_record["payload"].get("result") or {}).get("dataset_sha256")
+    stored_repro_keys = REPRODUCTION_FIELDS - {"analysis_record_id"}
     for record in contents["reproductions"]:
         body = record["payload"]
-        check(body["outcome"] in REPRODUCTION_OUTCOMES and type(body["independent_data"]) is bool
-              and isinstance(body["analysis"], dict), "reproduction fields")
+        analysis_ref = body.get("analysis")
+        check(isinstance(analysis_ref, dict) and isinstance(analysis_ref.get("id"), str)
+              and body.get("outcome") in REPRODUCTION_OUTCOMES
+              and type(body.get("independent_data")) is bool, "reproduction fields")
+        check(all(key in body for key in stored_repro_keys), "reproduction required fields")
+        validate_reproduction({**{key: body[key] for key in stored_repro_keys},
+                               "analysis_record_id": analysis_ref["id"]})
+        if analysis_ref == record_ref(run_record):
+            check(not (body["independent_data"] and body["dataset_sha256"] == run_dataset_sha),
+                  "independent reproduction cannot reuse the original dataset SHA-256")
     for record in contents["reserved_evaluations"]:
         body = record["payload"]
         check(body["status"] in ("succeeded", "failed") and body["evidence_class"] == "independent_evaluation"
               and isinstance(body["development_run"], dict), "reserved evaluation fields")
 
     accepted = {stage: stages[stage]["artifact"] for stage in ARTIFACT_KINDS}
-    level = evidence.evidence_level(accepted, accepted, extras)
+    verification_records = [*contents["reproductions"], *contents["reserved_evaluations"]]
+    level = evidence.evidence_level(accepted, accepted, verification_records)
     check(contents["evidence_level"] == level, "evidence level differs from the bundled records")
     check(contents["evidence_class"] == run_record["payload"]["evidence_class"], "evidence class")
     gate = stages["validation"]["decision"]["payload"]

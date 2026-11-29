@@ -3,6 +3,7 @@
 import calendar
 import hashlib
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -22,7 +23,15 @@ def _count(value: object) -> bool:
 
 
 def _measurement(value: object) -> bool:
-    return type(value) in (int, float) and 0 <= value <= sys.float_info.max
+    if type(value) is int:
+        return 0 <= value <= 2**63
+    return type(value) is float and math.isfinite(value) and 0 <= value <= sys.float_info.max
+
+
+def _same_number(actual: object, expected: object) -> bool:
+    if expected is None:
+        return actual is None
+    return _measurement(actual) and actual == expected
 
 
 def _validate_report(report: dict, mode: str, reserved: dict | None = None) -> None:
@@ -88,7 +97,10 @@ def _validate_reserved(report: dict, frozen: dict) -> None:
     monthly, pooled = frozen["monthly"], frozen["pooled"]
     fallback = [month for month, value in enumerate(monthly, 1) if value is None]
     # The echoed predictors must be exactly the frozen development medians: no refit on reserved days.
-    if report["frozen_monthly_medians"] != monthly or report["frozen_pooled_median"] != pooled:
+    echoed_monthly = report["frozen_monthly_medians"]
+    if (not isinstance(echoed_monthly, list) or len(echoed_monthly) != 12
+            or not all(_same_number(a, b) for a, b in zip(echoed_monthly, monthly))
+            or not _same_number(report["frozen_pooled_median"], pooled)):
         raise PilotError("CAMELS-KR reserved evaluation did not use the frozen development predictors.")
     paired = report["paired_days"]
     if not _count(paired) or not paired or paired != target["observed_days"]:

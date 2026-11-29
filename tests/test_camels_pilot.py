@@ -229,8 +229,8 @@ class EmpiricalVerificationTests(StudyCase):
         self.assertTrue(all(r["current_lineage"] for r in wb["reproductions"]))
         edges = {(e["from"], e["to"], e["relation"]) for e in wb["graph"]["edges"]}
         run_id = self.run_record(project)["id"]
-        self.assertIn((wb["reproductions"][1]["id"], run_id, "contradicts"), edges)
-        self.assertIn((wb["reproductions"][0]["id"], run_id, "reproduces"), edges)
+        self.assertIn((run_id, wb["reproductions"][1]["id"], "contradicts"), edges)
+        self.assertIn((run_id, wb["reproductions"][0]["id"], "reproduces"), edges)
 
         # Reopening the analysis invalidates the lineage: the old reports stay readable but no longer count.
         project = workflow.revise(self.store, pid, project["revision"], "reopen", "test", "analysis", "Rerun")
@@ -309,6 +309,21 @@ class EmpiricalVerificationTests(StudyCase):
         self.assertEqual(bundle["contents"]["evidence_level"]["code"], "L3_reproduced")
         self.assertEqual(len(bundle["contents"]["reproductions"]), 1)
         self.assertEqual(workflow.verify_bundle(json.loads(json.dumps(bundle)))["evidence_level"], "L3")
+
+        # Regression: a crafted reproduction claiming independent_data with the original dataset SHA-256 must fail.
+        same_ds = json.loads(json.dumps(bundle))
+        repro = same_ds["contents"]["reproductions"][0]
+        repro["payload"]["dataset_sha256"] = same_ds["contents"]["stages"]["analysis"]["artifact"]["payload"]["result"]["dataset_sha256"]
+        repro["sha256"] = workflow.json_digest(repro["payload"])
+        with self.assertRaisesRegex(LabError, "original dataset SHA-256"):
+            workflow.verify_bundle(resign(same_ds))
+
+        # Regression: smuggling a reproduction_report inside evidence_records must fail verification.
+        smuggled_repro = json.loads(json.dumps(bundle))
+        moved = smuggled_repro["contents"]["reproductions"].pop()
+        smuggled_repro["contents"]["evidence_records"].append(moved)
+        with self.assertRaisesRegex(LabError, "evidence_records record kind"):
+            workflow.verify_bundle(resign(smuggled_repro))
 
     def test_multi_claim_empirical_bundle_includes_cited_history(self):
         project = self.reviewed_run(runs=2)

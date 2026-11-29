@@ -291,7 +291,7 @@ def build_provenance_graph(records: list[dict], standings: dict[str, str]) -> di
                         add_edge(src, rid, relation)
         if record["kind"] == "reproduction_report" and (target := valid_ref(payload.get("analysis"))):
             outcome = payload.get("outcome")
-            add_edge(rid, target, "reproduces" if outcome in ("reproduced", "partially_reproduced") else "contradicts")
+            add_edge(target, rid, "reproduces" if outcome in ("reproduced", "partially_reproduced") else "contradicts")
         if record["kind"] == "reserved_evaluation" and (src := valid_ref(payload.get("development_run"))):
             add_edge(src, rid, "evaluated_by")
         if res_id := payload.get("reservation_id"):
@@ -660,9 +660,9 @@ def activity_feed(store: Store, *, limit: int = 100) -> list[dict[str, Any]]:
                     "revision": record["revision"],
                     "kind": record["kind"],
                     "label": _node_label(record),
-                    "stage": payload.get("stage") or payload.get("from_stage"),
+                    "stage": payload.get("stage") or payload.get("from_stage") or _node_stage(record["kind"]),
                     "actor": payload.get("actor"),
-                    "status": payload.get("status") or payload.get("decision"),
+                    "status": payload.get("status") or payload.get("decision") or payload.get("outcome"),
                     "evidence_class": payload.get("evidence_class"),
                     "created_at": record["created_at"],
                     "sha256": record["sha256"],
