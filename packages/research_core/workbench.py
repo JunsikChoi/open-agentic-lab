@@ -259,7 +259,7 @@ def build_provenance_graph(records: list[dict], standings: dict[str, str]) -> di
             "revision": record["revision"],
             "stage": payload.get("stage") or payload.get("from_stage") or _node_stage(record["kind"]),
             "label": _node_label(record),
-            "status": payload.get("status") or payload.get("decision"),
+            "status": payload.get("status") or payload.get("decision") or payload.get("outcome"),
             "standing": standings.get(rid, "recorded"),
             "evidence_class": payload.get("evidence_class"),
             "actor": payload.get("actor"),
