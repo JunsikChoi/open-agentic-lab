@@ -11,6 +11,7 @@ const EDGE_COLORS: Record<string, string> = {
   reviewed_by: '#10b981',
   supports: '#0ea5e9',
   reproduces: '#14b8a6',
+  evaluated_by: '#ea580c',
   contradicts: '#e11d48',
   supersedes: '#f59e0b',
   informs: '#8b5cf6',
@@ -23,6 +24,7 @@ const EDGE_LABELS: Record<string, { ko: string; en: string }> = {
   reviewed_by: { ko: '인간 심사', en: 'reviewed_by' },
   supports: { ko: '주장 근거', en: 'supports' },
   reproduces: { ko: '독립 재현', en: 'reproduces' },
+  evaluated_by: { ko: '예비 유역 평가', en: 'evaluated_by' },
   contradicts: { ko: '반박 근거', en: 'contradicts' },
   supersedes: { ko: '대체 이력', en: 'supersedes' },
   informs: { ko: '에이전트 참조', en: 'informs' },
@@ -35,12 +37,14 @@ export function ProvenanceGraph({
   edges,
   lang,
   selectedId,
+  l3QualifiedIds,
   onSelect,
 }: {
   nodes: GraphNode[]
   edges: GraphEdge[]
   lang: Lang
   selectedId: string | null
+  l3QualifiedIds?: Set<string>
   onSelect: (id: string) => void
 }) {
   const [mode, setMode] = useState<'graph' | 'table'>('graph')
@@ -132,12 +136,24 @@ export function ProvenanceGraph({
 
   const presentRelations = useMemo(() => {
     const used = new Set(edges.map((e) => e.relation))
-    const base = ['derived_from', 'reviewed_by', 'supports', 'reproduces', 'contradicts', 'supersedes', 'informs']
+    const base = ['derived_from', 'reviewed_by', 'supports', 'reproduces', 'evaluated_by', 'contradicts', 'supersedes', 'informs']
     return Array.from(new Set([...base, ...Array.from(used)])).filter((r) => EDGE_COLORS[r])
   }, [edges])
 
   const nodeColor = (node: GraphNode) => {
+    if (node.standing === 'historical' || node.standing === 'historical_decision' || node.standing === 'historical_lineage') {
+      return 'fill-slate-100 stroke-slate-300 opacity-75 dark:fill-slate-900 dark:stroke-slate-700'
+    }
+    if (node.kind === 'reserved_evaluation') {
+      if (node.status === 'succeeded') {
+        return 'fill-orange-50 stroke-orange-500 dark:fill-orange-950/60 dark:stroke-orange-400'
+      }
+      return 'fill-rose-50 stroke-rose-500 dark:fill-rose-950/70 dark:stroke-rose-400'
+    }
     if (node.kind === 'reproduction_report') {
+      if (node.evidence_class === 'demo') {
+        return 'fill-cyan-50 stroke-cyan-500 dark:fill-cyan-950/70 dark:stroke-cyan-500'
+      }
       if (node.status === 'reproduced') {
         return 'fill-teal-50 stroke-teal-500 dark:fill-teal-950/70 dark:stroke-teal-400'
       }
@@ -157,9 +173,6 @@ export function ProvenanceGraph({
     }
     if (node.evidence_class === 'demo') {
       return 'fill-cyan-50 stroke-cyan-500 dark:fill-cyan-950/70 dark:stroke-cyan-500'
-    }
-    if (node.standing === 'historical' || node.standing === 'historical_decision') {
-      return 'fill-slate-100 stroke-slate-300 opacity-75 dark:fill-slate-900 dark:stroke-slate-700'
     }
     return 'fill-white stroke-blue-500 dark:fill-slate-900 dark:stroke-blue-400'
   }
@@ -354,7 +367,7 @@ export function ProvenanceGraph({
               if (!pos) return null
               const selected = selectedId === node.id
               const isDimmed = Boolean(highlight && !highlight.nodes.has(node.id))
-              const isL3Repro = node.kind === 'reproduction_report' && node.status === 'reproduced'
+              const isL3Repro = Boolean(l3QualifiedIds?.has(node.id))
               return (
                 <g
                   key={node.id}
@@ -443,7 +456,7 @@ export function ProvenanceGraph({
                     <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">
                       <span className="inline-flex items-center gap-1.5">
                         <span>{node.label}</span>
-                        {node.kind === 'reproduction_report' && node.status === 'reproduced' && (
+                        {l3QualifiedIds?.has(node.id) && (
                           <Badge tone="verified">L3</Badge>
                         )}
                       </span>

@@ -184,8 +184,16 @@ export function runAnalysis(
     actor: string
     method: 'fixture' | 'camels-run' | 'camels-eval-reserved' | string
     confirm_reserved_once?: boolean
+    reserved_sha256?: string | null
   },
-): Promise<any> {
+): Promise<{
+  id: string
+  revision: number
+  stage: string
+  status: string
+  evaluation?: { id: string | null; status: string; error: string | null }
+  [key: string]: any
+}> {
   return postJson(`/api/v1/projects/${encodeURIComponent(projectId)}/analyze`, input, 'analyze')
 }
 
@@ -194,13 +202,16 @@ export function recordReproduction(
   input: {
     revision: number
     actor: string
-    reproducer: string
-    method_sha256: string
-    dataset_sha256: string
-    outcome: 'reproduced' | 'partially_reproduced' | 'failed' | 'contradictory'
-    metrics: Record<string, number>
-    notes: string
-    independent_data: boolean
+    report: {
+      reproducer: string
+      analysis_record_id: string
+      method_sha256: string
+      dataset_sha256: string
+      independent_data: boolean
+      outcome: 'reproduced' | 'partially_reproduced' | 'failed' | 'contradictory'
+      metrics: Record<string, number>
+      notes: string
+    }
   },
 ): Promise<any> {
   return postJson(`/api/v1/projects/${encodeURIComponent(projectId)}/reproductions`, input, 'repro')

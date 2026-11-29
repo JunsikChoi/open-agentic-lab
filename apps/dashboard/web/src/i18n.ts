@@ -60,7 +60,6 @@ export const CLAIM_STATUS_LABEL: Record<string, { ko: string; en: string }> = {
   qualified: { ko: '조건부 지지', en: 'Qualified' },
   contradicted: { ko: '반박 근거 존재', en: 'Contradicted' },
   insufficient: { ko: '근거 부족', en: 'Insufficient' },
-  linked: { ko: '근거 연결됨', en: 'Linked' },
 }
 
 export const REPRODUCTION_OUTCOME_LABEL: Record<string, { ko: string; en: string }> = {
@@ -132,6 +131,8 @@ export const STANDINGS_LABEL: Record<string, { ko: string; en: string }> = {
   stale_discarded: { ko: '폐기됨 (이전 리비전)', en: 'Stale Discarded' },
   current_export_approval: { ko: '유효한 내보내기 승인', en: 'Valid Export Approval' },
   expired_export_approval: { ko: '만료된 내보내기 승인', en: 'Expired Export Approval' },
+  current_lineage: { ko: '현재 계보', en: 'Current Lineage' },
+  historical_lineage: { ko: '과거 계보', en: 'Historical Lineage' },
   recorded: { ko: '기록됨', en: 'Recorded' },
 }
 

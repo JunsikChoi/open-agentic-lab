@@ -49,25 +49,40 @@ export function CommandPalette({
   const [loadedCandidates, setLoadedCandidates] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const prevFocusRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
 
   useEffect(() => {
-    if (!open) return
-    prevFocusRef.current = document.activeElement as HTMLElement | null
-    setQuery('')
-    setActiveIndex(0)
-    window.setTimeout(() => inputRef.current?.focus(), 10)
-    if (!loadedCandidates) {
-      fetchDiscovery()
-        .then((res) => {
-          setCandidates(res.items)
-          setLoadedCandidates(true)
-        })
-        .catch(() => {
-          // Non-fatal: palette still searches pages, projects, and actions
-        })
+    if (open) {
+      wasOpenRef.current = true
+      prevFocusRef.current = document.activeElement as HTMLElement | null
+      setQuery('')
+      setActiveIndex(0)
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 10)
+      return () => {
+        window.clearTimeout(timer)
+      }
     }
-    return () => {
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false
       prevFocusRef.current?.focus?.()
+      prevFocusRef.current = null
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open || loadedCandidates) return
+    let cancelled = false
+    fetchDiscovery()
+      .then((res) => {
+        if (cancelled) return
+        setCandidates(res.items)
+        setLoadedCandidates(true)
+      })
+      .catch(() => {
+        // Non-fatal: palette still searches pages, projects, and actions
+      })
+    return () => {
+      cancelled = true
     }
   }, [open, loadedCandidates])
 

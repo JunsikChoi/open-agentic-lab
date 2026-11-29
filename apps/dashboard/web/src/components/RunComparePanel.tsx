@@ -6,9 +6,13 @@ import { RunComparisonChart, type ComparableRunSeries } from './Charts'
 import { Badge, EmptyState, HashChip, Panel, statusTone } from './ui'
 
 function extractUnits(record: LabRecord): string {
-  const manifest = record.payload?.result?.manifest
+  const result = record.payload?.result
+  const manifest = result?.manifest
   if (typeof manifest?.units === 'string') return manifest.units
   if (typeof manifest?.units?.observed === 'string') return manifest.units.observed
+  const reservedDs = result?.reserved_dataset
+  if (typeof reservedDs?.units === 'string') return reservedDs.units
+  if (typeof reservedDs?.units?.observed === 'string') return reservedDs.units.observed
   return ''
 }
 
@@ -29,23 +33,39 @@ function extractMethodInfo(record: LabRecord): { id: string; sha256: string | nu
   const id =
     (typeof method?.id === 'string' && method.id) ||
     (typeof record.payload?.method_id === 'string' && record.payload.method_id) ||
-    (record.payload?.evidence_class === 'demo' ? 'oal.fixture.mae' : 'analysis_run')
+    (record.kind === 'reserved_evaluation'
+      ? 'camels-eval-reserved'
+      : record.payload?.evidence_class === 'demo'
+        ? 'oal.fixture.mae'
+        : 'analysis_run')
   const sha =
     (typeof method?.sha256 === 'string' && method.sha256) ||
     (typeof record.payload?.method_sha256 === 'string' && record.payload.method_sha256) ||
-    record.sha256
+    null
   return { id, sha256: sha }
 }
 
-function formatMetricDelta(base: number | undefined, curr: number | undefined): { text: string; tone: string } {
+const LOWER_IS_BETTER_TOKENS = new Set(['mae', 'rmse', 'mse', 'error', 'loss'])
+
+function isLowerBetterMetric(metricKey: string): boolean {
+  const tokens = metricKey.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  return tokens.some((tok) => LOWER_IS_BETTER_TOKENS.has(tok))
+}
+
+function formatMetricDelta(
+  metricKey: string,
+  base: number | undefined,
+  curr: number | undefined,
+): { text: string; tone: string } {
   if (typeof base !== 'number' || typeof curr !== 'number' || !Number.isFinite(base) || !Number.isFinite(curr)) {
     return { text: '—', tone: 'text-slate-400' }
   }
   const diff = curr - base
   const sign = diff > 0 ? '+' : ''
   const pct = base !== 0 ? ` (${sign}${((diff / Math.abs(base)) * 100).toFixed(1)}%)` : ''
+  const directional = isLowerBetterMetric(metricKey)
   const tone =
-    Math.abs(diff) < 1e-12
+    !directional || Math.abs(diff) < 1e-12
       ? 'text-slate-500 dark:text-slate-400'
       : diff < 0
         ? 'text-emerald-700 dark:text-emerald-400'
@@ -63,7 +83,7 @@ export function RunComparePanel({
   onSelectRecord: (id: string) => void
 }) {
   const analysisRuns = useMemo(
-    () => [...records].reverse().filter((r) => r.kind === 'run'),
+    () => [...records].reverse().filter((r) => r.kind === 'run' || r.kind === 'reserved_evaluation'),
     [records],
   )
   const providerRuns = useMemo(
@@ -367,14 +387,20 @@ export function RunComparePanel({
                           const baseVal = comparedAnalysis[0]?.payload?.result?.metrics?.[metric] as number | undefined
                           const units =
                             Array.from(new Set(comparedAnalysis.map(extractUnits).filter(Boolean))).join(' / ') || '—'
+                          const lowerBetter = isLowerBetterMetric(metric)
                           return (
                             <tr key={metric} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                               <td className="px-5 py-3 font-mono font-semibold text-slate-800 dark:text-slate-200">
-                                {metric.replace(/_/g, ' ').toUpperCase()}
+                                <div>{metric.replace(/_/g, ' ').toUpperCase()}</div>
+                                {lowerBetter && (
+                                  <div className="mt-0.5 font-sans text-[10px] font-normal text-slate-400">
+                                    {t(lang, '낮을수록 유리', 'lower is better')}
+                                  </div>
+                                )}
                               </td>
                               {comparedAnalysis.map((run, idx) => {
                                 const val = run.payload?.result?.metrics?.[metric] as number | undefined
-                                const delta = idx > 0 ? formatMetricDelta(baseVal, val) : null
+                                const delta = idx > 0 ? formatMetricDelta(metric, baseVal, val) : null
                                 return (
                                   <td key={run.id} className="px-4 py-3 font-mono tabular-nums">
                                     <div className="font-semibold text-slate-900 dark:text-slate-100">
@@ -458,7 +484,13 @@ export function RunComparePanel({
                               {units && <div className="text-slate-400">{units}</div>}
                             </td>
                             <td className="px-4 py-3">
-                              {method.sha256 ? <HashChip hash={method.sha256} /> : '—'}
+                              {method.sha256 ? (
+                                <HashChip hash={method.sha256} />
+                              ) : (
+                                <span className="font-mono text-[11px] text-slate-400">
+                                  {t(lang, '미확인', 'Unknown')}
+                                </span>
+                              )}
                             </td>
                             <td className="px-5 py-3 text-right">
                               <button

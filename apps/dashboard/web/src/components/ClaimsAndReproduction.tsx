@@ -1,13 +1,36 @@
-import React, { useState } from 'react'
-import { CheckCircle2, FileCheck2, FlaskConical, Plus, ShieldAlert, Trash2, X } from 'lucide-react'
-import type { ClaimStatus, ClaimType, LabRecord, Lang, ReproductionOutcome, ReproductionReport, StructuredClaim } from '../types'
+import React, { useEffect, useState } from 'react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileCheck2,
+  FlaskConical,
+  Lock,
+  Play,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  X,
+} from 'lucide-react'
+import type {
+  ClaimStatus,
+  ClaimType,
+  LabRecord,
+  Lang,
+  ReproductionOutcome,
+  ReproductionReport,
+  ReservedEvaluation,
+  ReservedEvaluationAction,
+  StructuredClaim,
+} from '../types'
 import {
   CLAIM_STATUS_LABEL,
   CLAIM_TYPE_LABEL,
   formatDateTime,
   REPRODUCTION_OUTCOME_LABEL,
   shortHash,
+  STANDINGS_LABEL,
   stageName,
+  statusName,
   t,
 } from '../i18n'
 import { Badge, HashChip, Modal, Panel, statusTone } from './ui'
@@ -15,6 +38,81 @@ import { Badge, HashChip, Modal, Panel, statusTone } from './ui'
 const CLAIM_TYPES: ClaimType[] = ['descriptive', 'predictive', 'causal', 'novelty', 'methodological']
 const CLAIM_STATUSES: ClaimStatus[] = ['supported', 'qualified', 'contradicted', 'insufficient']
 const REPRO_OUTCOMES: ReproductionOutcome[] = ['reproduced', 'partially_reproduced', 'failed', 'contradictory']
+const EVIDENCE_ARTIFACT_STAGES = new Set(['literature', 'hypothesis', 'data', 'analysis', 'validation'])
+const SHA256_RE = /^[0-9a-f]{64}$/
+
+export function isEvidenceEligibleRecord(rec: LabRecord): boolean {
+  if (rec.kind === 'artifact') {
+    return EVIDENCE_ARTIFACT_STAGES.has(String(rec.payload?.stage ?? ''))
+  }
+  if (rec.kind === 'run') {
+    return rec.payload?.status === 'succeeded'
+  }
+  if (rec.kind === 'reproduction_report') {
+    return true
+  }
+  if (rec.kind === 'reserved_evaluation') {
+    return rec.payload?.status === 'succeeded'
+  }
+  return false
+}
+
+export function validateStructuredClaims(claims: StructuredClaim[], lang: Lang): string | null {
+  const seenIds = new Set<string>()
+  for (let i = 0; i < claims.length; i++) {
+    const c = claims[i]
+    const id = (c.id ?? '').trim()
+    if (!id) {
+      return t(lang, `주장 #${i + 1}의 ID가 비어 있습니다.`, `Claim #${i + 1} is missing an ID.`)
+    }
+    if (seenIds.has(id)) {
+      return t(lang, `중복된 주장 ID가 있습니다: ${id}`, `Duplicate claim ID: ${id}`)
+    }
+    seenIds.add(id)
+    if (!c.text.trim()) {
+      return t(lang, `주장 ${id}의 내용을 입력해야 합니다.`, `Claim ${id} requires non-empty text.`)
+    }
+    if (!(c.limitations ?? '').trim()) {
+      return t(
+        lang,
+        `주장 ${id}의 한계 및 교란 요인(Limitations)은 필수 입력 항목입니다.`,
+        `Claim ${id} requires non-empty limitations.`,
+      )
+    }
+    if ((c.status === 'supported' || c.status === 'qualified') && c.evidence_ids.length === 0) {
+      return t(
+        lang,
+        `주장 ${id}의 상태가 '${CLAIM_STATUS_LABEL[c.status]?.ko ?? c.status}'이면 최소 1개의 지지 근거 기록을 연결해야 합니다.`,
+        `Claim ${id} has status "${c.status}" and must link at least one supporting evidence record.`,
+      )
+    }
+    if (c.status === 'contradicted' && c.counter_evidence_ids.length === 0) {
+      return t(
+        lang,
+        `주장 ${id}의 상태가 '반박 근거 존재'이면 최소 1개의 반박·상반 근거 기록을 연결해야 합니다.`,
+        `Claim ${id} is contradicted and must link at least one counter-evidence record.`,
+      )
+    }
+  }
+  return null
+}
+
+function nextUniqueClaimId(claims: StructuredClaim[]): string {
+  const existing = new Set(claims.map((c) => c.id))
+  let maxNum = 0
+  for (const c of claims) {
+    const m = /^claim-(\d+)$/.exec(c.id)
+    if (m) {
+      const n = Number.parseInt(m[1], 10)
+      if (Number.isFinite(n) && n > maxNum) maxNum = n
+    }
+  }
+  let candidate = maxNum + 1
+  while (existing.has(`claim-${candidate}`)) {
+    candidate += 1
+  }
+  return `claim-${candidate}`
+}
 
 function recordShortLabel(rec: LabRecord, lang: Lang): string {
   const kind =
@@ -24,7 +122,9 @@ function recordShortLabel(rec: LabRecord, lang: Lang): string {
         ? rec.payload?.result?.method?.id ?? t(lang, '분석 실행', 'run')
         : rec.kind === 'reproduction_report'
           ? t(lang, '재현 보고서', 'reproduction')
-          : rec.kind
+          : rec.kind === 'reserved_evaluation'
+            ? t(lang, '예비 유역 평가', 'reserved eval')
+            : rec.kind
   return `r${rec.revision} · ${kind}`
 }
 
@@ -41,6 +141,7 @@ export function ClaimEvidenceTable({
 }) {
   if (claims.length === 0) return null
   const byId = new Map(allRecords.map((r) => [r.id, r]))
+  const notSpecified = t(lang, '미지정', 'Not specified')
 
   return (
     <div className="space-y-2.5">
@@ -75,16 +176,29 @@ export function ClaimEvidenceTable({
             {claims.map((claim) => {
               const supportIds = claim.evidence_ids ?? []
               const counterIds = claim.counter_evidence_ids ?? []
+              const hasType = Boolean(claim.claim_type)
+              const hasStatus = Boolean(claim.status)
               return (
                 <tr key={claim.id} className="align-top hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
                   <td className="max-w-xs px-4 py-3">
-                    <div className="font-mono text-[10px] text-slate-400">{claim.id}</div>
+                    <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-400">
+                      <span>{claim.id}</span>
+                      {claim.source === 'legacy_claim' && (
+                        <span className="rounded bg-slate-100 px-1 py-0.2 text-[9px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                          legacy
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-0.5 font-medium leading-5 text-slate-900 dark:text-slate-100">{claim.text}</p>
                   </td>
                   <td className="px-3 py-3 whitespace-nowrap">
-                    <Badge tone={claim.claim_type === 'causal' || claim.claim_type === 'novelty' ? 'attention' : 'info'}>
-                      {CLAIM_TYPE_LABEL[claim.claim_type]?.[lang] ?? claim.claim_type}
-                    </Badge>
+                    {hasType && claim.claim_type ? (
+                      <Badge tone={claim.claim_type === 'causal' || claim.claim_type === 'novelty' ? 'attention' : 'info'}>
+                        {CLAIM_TYPE_LABEL[claim.claim_type]?.[lang] ?? claim.claim_type}
+                      </Badge>
+                    ) : (
+                      <Badge tone="neutral">{notSpecified}</Badge>
+                    )}
                   </td>
                   <td className="px-3 py-3">
                     {supportIds.length === 0 ? (
@@ -131,9 +245,13 @@ export function ClaimEvidenceTable({
                     )}
                   </td>
                   <td className="px-3 py-3 whitespace-nowrap">
-                    <Badge tone={statusTone(claim.status)}>
-                      {CLAIM_STATUS_LABEL[claim.status]?.[lang] ?? claim.status}
-                    </Badge>
+                    {hasStatus && claim.status ? (
+                      <Badge tone={statusTone(claim.status)}>
+                        {CLAIM_STATUS_LABEL[claim.status]?.[lang] ?? claim.status}
+                      </Badge>
+                    ) : (
+                      <Badge tone="neutral">{notSpecified}</Badge>
+                    )}
                   </td>
                   <td className="max-w-xs px-4 py-3 text-slate-600 dark:text-slate-300">
                     {claim.limitations || '—'}
@@ -159,16 +277,14 @@ export function StructuredClaimsEditor({
   lang: Lang
   onChange: (next: StructuredClaim[]) => void
 }) {
-  const selectableRecords = records.filter((r) =>
-    ['artifact', 'run', 'reproduction_report', 'gate_decision'].includes(r.kind),
-  )
+  const selectableRecords = records.filter(isEvidenceEligibleRecord)
 
   const addClaim = () => {
-    const nextIdx = claims.length + 1
+    const newId = nextUniqueClaimId(claims)
     onChange([
       ...claims,
       {
-        id: `claim-${nextIdx}`,
+        id: newId,
         text: '',
         claim_type: 'descriptive',
         evidence_ids: [],
@@ -210,8 +326,8 @@ export function StructuredClaimsEditor({
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {t(
               lang,
-              '개별 주장의 유형, 지지/반박 기록 ID, 한계를 구조화해 기록할 수 있습니다. 비워두면 기본 단일 주장 형식으로 제출됩니다.',
-              'Attach typed claims linked to existing project record IDs. Leave empty to submit using the standard single-claim fields.',
+              '문헌–검증 단계 문서, 성공한 분석·예비 평가, 재현 보고서만 근거로 인용할 수 있습니다. 비워두면 기본 단일 주장 형식으로 제출됩니다.',
+              'Only literature–validation documents, succeeded runs/reserved evaluations, and reproduction reports may be cited as evidence. Leave empty to submit the standard single-claim format.',
             )}
           </p>
         </div>
@@ -227,168 +343,195 @@ export function StructuredClaimsEditor({
 
       {claims.length > 0 && (
         <div className="space-y-3">
-          {claims.map((claim, idx) => (
-            <div
-              key={`${claim.id}-${idx}`}
-              className="space-y-3 rounded-lg border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-900"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[11px] font-semibold text-slate-500">#{idx + 1} · {claim.id}</span>
-                <button
-                  type="button"
-                  onClick={() => removeClaim(idx)}
-                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  <span>{t(lang, '삭제', 'Remove')}</span>
-                </button>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    {t(lang, '주장 내용', 'Claim Text')}
-                  </label>
-                  <textarea
-                    required
-                    rows={2}
-                    value={claim.text}
-                    onChange={(e) => updateClaim(idx, { text: e.target.value })}
-                    placeholder={t(lang, '구체적이고 검증 가능한 주장을 작성하세요…', 'Write a specific, traceable claim…')}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  />
+          {claims.map((claim, idx) => {
+            const needsSupport = (claim.status === 'supported' || claim.status === 'qualified') && claim.evidence_ids.length === 0
+            const needsCounter = claim.status === 'contradicted' && claim.counter_evidence_ids.length === 0
+            return (
+              <div
+                key={claim.id}
+                className="space-y-3 rounded-lg border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-900"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-semibold text-slate-500">#{idx + 1} · {claim.id}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeClaim(idx)}
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>{t(lang, '삭제', 'Remove')}</span>
+                  </button>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    {t(lang, '주장 유형', 'Claim Type')}
-                  </label>
-                  <select
-                    value={claim.claim_type}
-                    onChange={(e) => updateClaim(idx, { claim_type: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  >
-                    {CLAIM_TYPES.map((ct) => (
-                      <option key={ct} value={ct}>
-                        {CLAIM_TYPE_LABEL[ct][lang]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      {t(lang, '주장 내용 (필수)', 'Claim Text (Required)')}
+                    </label>
+                    <textarea
+                      required
+                      rows={2}
+                      value={claim.text}
+                      onChange={(e) => updateClaim(idx, { text: e.target.value })}
+                      placeholder={t(lang, '구체적이고 검증 가능한 주장을 작성하세요…', 'Write a specific, traceable claim…')}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    />
+                  </div>
 
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    {t(lang, '근거 상태', 'Coverage Status')}
-                  </label>
-                  <select
-                    value={claim.status}
-                    onChange={(e) => updateClaim(idx, { status: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  >
-                    {CLAIM_STATUSES.map((cs) => (
-                      <option key={cs} value={cs}>
-                        {CLAIM_STATUS_LABEL[cs][lang]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      {t(lang, '주장 유형', 'Claim Type')}
+                    </label>
+                    <select
+                      value={claim.claim_type ?? 'descriptive'}
+                      onChange={(e) => updateClaim(idx, { claim_type: e.target.value })}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      {CLAIM_TYPES.map((ct) => (
+                        <option key={ct} value={ct}>
+                          {CLAIM_TYPE_LABEL[ct][lang]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                {/* Supporting Evidence Record Selector */}
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    {t(lang, '지지 근거 기록 추가', 'Link Supporting Evidence')}
-                  </label>
-                  <select
-                    value=""
-                    onChange={(e) => addRefId(idx, 'evidence_ids', e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  >
-                    <option value="">{t(lang, '-- 기록 선택 --', '-- Select project record --')}</option>
-                    {selectableRecords.map((rec) => (
-                      <option key={rec.id} value={rec.id}>
-                        {recordShortLabel(rec, lang)} ({rec.payload?.stage ? stageName(rec.payload.stage, lang) : rec.kind})
-                      </option>
-                    ))}
-                  </select>
-                  {claim.evidence_ids.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {claim.evidence_ids.map((eid) => {
-                        const rec = byId.get(eid)
-                        return (
-                          <span
-                            key={eid}
-                            className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          >
-                            <span>{rec ? recordShortLabel(rec, lang) : shortHash(eid, 8)}</span>
-                            <button
-                              type="button"
-                              onClick={() => removeRefId(idx, 'evidence_ids', eid)}
-                              aria-label="Remove supporting evidence"
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      {t(lang, '근거 상태', 'Coverage Status')}
+                    </label>
+                    <select
+                      value={claim.status ?? 'supported'}
+                      onChange={(e) => updateClaim(idx, { status: e.target.value })}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      {CLAIM_STATUSES.map((cs) => (
+                        <option key={cs} value={cs}>
+                          {CLAIM_STATUS_LABEL[cs][lang]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Supporting Evidence Record Selector */}
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      {t(lang, '지지 근거 기록 추가', 'Link Supporting Evidence')}
+                      {(claim.status === 'supported' || claim.status === 'qualified') && (
+                        <span className="ml-1 text-amber-600 dark:text-amber-400">
+                          ({t(lang, '1건 이상 필수', '≥1 required')})
+                        </span>
+                      )}
+                    </label>
+                    <select
+                      aria-label={t(lang, `${claim.id} 지지 근거 선택`, `Select supporting evidence for ${claim.id}`)}
+                      value=""
+                      onChange={(e) => addRefId(idx, 'evidence_ids', e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      <option value="">{t(lang, '-- 근거 기록 선택 --', '-- Select evidence record --')}</option>
+                      {selectableRecords.map((rec) => (
+                        <option key={rec.id} value={rec.id}>
+                          {recordShortLabel(rec, lang)} ({rec.payload?.stage ? stageName(rec.payload.stage, lang) : rec.kind})
+                        </option>
+                      ))}
+                    </select>
+                    {needsSupport && (
+                      <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                        {t(lang, '지지 근거 기록을 1건 이상 연결하세요.', 'Link at least one supporting evidence record.')}
+                      </p>
+                    )}
+                    {claim.evidence_ids.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {claim.evidence_ids.map((eid) => {
+                          const rec = byId.get(eid)
+                          return (
+                            <span
+                              key={eid}
+                              className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                             >
-                              <X className="h-2.5 w-2.5" />
-                            </button>
-                          </span>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
+                              <span>{rec ? recordShortLabel(rec, lang) : shortHash(eid, 8)}</span>
+                              <button
+                                type="button"
+                                onClick={() => removeRefId(idx, 'evidence_ids', eid)}
+                                aria-label="Remove supporting evidence"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            </span>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
 
-                {/* Counter Evidence Record Selector */}
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    {t(lang, '반박·상반 근거 기록 추가', 'Link Counter-Evidence')}
-                  </label>
-                  <select
-                    value=""
-                    onChange={(e) => addRefId(idx, 'counter_evidence_ids', e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  >
-                    <option value="">{t(lang, '-- 기록 선택 --', '-- Select project record --')}</option>
-                    {selectableRecords.map((rec) => (
-                      <option key={rec.id} value={rec.id}>
-                        {recordShortLabel(rec, lang)} ({rec.payload?.stage ? stageName(rec.payload.stage, lang) : rec.kind})
-                      </option>
-                    ))}
-                  </select>
-                  {claim.counter_evidence_ids.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {claim.counter_evidence_ids.map((cid) => {
-                        const rec = byId.get(cid)
-                        return (
-                          <span
-                            key={cid}
-                            className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-mono text-[10px] text-rose-800 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
-                          >
-                            <span>{rec ? recordShortLabel(rec, lang) : shortHash(cid, 8)}</span>
-                            <button
-                              type="button"
-                              onClick={() => removeRefId(idx, 'counter_evidence_ids', cid)}
-                              aria-label="Remove counter evidence"
+                  {/* Counter Evidence Record Selector */}
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      {t(lang, '반박·상반 근거 기록 추가', 'Link Counter-Evidence')}
+                      {claim.status === 'contradicted' && (
+                        <span className="ml-1 text-rose-600 dark:text-rose-400">
+                          ({t(lang, '1건 이상 필수', '≥1 required')})
+                        </span>
+                      )}
+                    </label>
+                    <select
+                      aria-label={t(lang, `${claim.id} 반박 근거 선택`, `Select counter-evidence for ${claim.id}`)}
+                      value=""
+                      onChange={(e) => addRefId(idx, 'counter_evidence_ids', e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      <option value="">{t(lang, '-- 근거 기록 선택 --', '-- Select evidence record --')}</option>
+                      {selectableRecords.map((rec) => (
+                        <option key={rec.id} value={rec.id}>
+                          {recordShortLabel(rec, lang)} ({rec.payload?.stage ? stageName(rec.payload.stage, lang) : rec.kind})
+                        </option>
+                      ))}
+                    </select>
+                    {needsCounter && (
+                      <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                        {t(lang, '반박·상반 근거 기록을 1건 이상 연결하세요.', 'Link at least one counter-evidence record.')}
+                      </p>
+                    )}
+                    {claim.counter_evidence_ids.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {claim.counter_evidence_ids.map((cid) => {
+                          const rec = byId.get(cid)
+                          return (
+                            <span
+                              key={cid}
+                              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-mono text-[10px] text-rose-800 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
                             >
-                              <X className="h-2.5 w-2.5" />
-                            </button>
-                          </span>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
+                              <span>{rec ? recordShortLabel(rec, lang) : shortHash(cid, 8)}</span>
+                              <button
+                                type="button"
+                                onClick={() => removeRefId(idx, 'counter_evidence_ids', cid)}
+                                aria-label="Remove counter evidence"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            </span>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
 
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    {t(lang, '해당 주장의 한계 및 교란 요인', 'Claim Limitations & Confounders')}
-                  </label>
-                  <input
-                    value={claim.limitations}
-                    onChange={(e) => updateClaim(idx, { limitations: e.target.value })}
-                    placeholder={t(lang, '적용 범위와 불확실성을 명시하세요…', 'State uncertainty, scope limits and confounders…')}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  />
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      {t(lang, '해당 주장의 한계 및 교란 요인 (필수)', 'Claim Limitations & Confounders (Required)')}
+                    </label>
+                    <input
+                      required
+                      value={claim.limitations ?? ''}
+                      onChange={(e) => updateClaim(idx, { limitations: e.target.value })}
+                      placeholder={t(lang, '적용 범위와 불확실성을 명시하세요…', 'State uncertainty, scope limits and confounders…')}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>
@@ -397,10 +540,11 @@ export function StructuredClaimsEditor({
 
 export function IndependentReproductionCard({
   reproductions,
+  analysisRuns,
+  defaultAnalysisRunId,
+  defaultDatasetSha,
   evidenceLevel,
   isSynthetic,
-  defaultMethodSha,
-  defaultDatasetSha,
   actor,
   lang,
   busy,
@@ -408,67 +552,153 @@ export function IndependentReproductionCard({
   onSubmitReport,
 }: {
   reproductions: ReproductionReport[]
+  analysisRuns: LabRecord[]
+  defaultAnalysisRunId: string
+  defaultDatasetSha: string
   evidenceLevel: string
   isSynthetic: boolean
-  defaultMethodSha: string
-  defaultDatasetSha: string
   actor: string
   lang: Lang
   busy: boolean
   onSelectRecord: (id: string) => void
-  onSubmitReport: (input: {
+  onSubmitReport: (report: {
     reproducer: string
+    analysis_record_id: string
     method_sha256: string
     dataset_sha256: string
+    independent_data: boolean
     outcome: ReproductionOutcome
     metrics: Record<string, number>
     notes: string
-    independent_data: boolean
   }) => Promise<boolean>
 }) {
   const [modalOpen, setModalOpen] = useState(false)
+  const [analysisRecordId, setAnalysisRecordId] = useState(defaultAnalysisRunId)
   const [reproducer, setReproducer] = useState(actor)
-  const [methodSha, setMethodSha] = useState(defaultMethodSha)
-  const [datasetSha, setDatasetSha] = useState(defaultDatasetSha)
+  const [methodSha, setMethodSha] = useState('')
+  const [datasetSha, setDatasetSha] = useState('')
   const [outcome, setOutcome] = useState<ReproductionOutcome>('reproduced')
   const [independentData, setIndependentData] = useState(true)
   const [metricsText, setMetricsText] = useState('')
   const [notes, setNotes] = useState('')
   const [formErr, setFormErr] = useState<string | null>(null)
 
+  const getRunMethodSha = (run: LabRecord | undefined): string => {
+    const sha = run?.payload?.result?.method?.sha256
+    return typeof sha === 'string' ? sha : ''
+  }
+
+  const getRunDatasetSha = (run: LabRecord | undefined): string => {
+    const sha = run?.payload?.result?.dataset_sha256
+    return typeof sha === 'string' ? sha : defaultDatasetSha
+  }
+
   const openModal = () => {
+    const initialRunId = defaultAnalysisRunId || analysisRuns[0]?.id || ''
+    const run = analysisRuns.find((r) => r.id === initialRunId)
+    setAnalysisRecordId(initialRunId)
     setReproducer(actor)
-    setMethodSha(defaultMethodSha)
-    setDatasetSha(defaultDatasetSha)
+    setMethodSha(getRunMethodSha(run))
+    setDatasetSha(getRunDatasetSha(run))
+    setOutcome('reproduced')
+    setIndependentData(false)
     setFormErr(null)
     setModalOpen(true)
   }
 
+  const handleRunChange = (nextRunId: string) => {
+    setAnalysisRecordId(nextRunId)
+    const run = analysisRuns.find((r) => r.id === nextRunId)
+    setMethodSha(getRunMethodSha(run))
+    if (!independentData) {
+      setDatasetSha(getRunDatasetSha(run))
+    }
+  }
+
+  const selectedRun = analysisRuns.find((r) => r.id === analysisRecordId)
+  const selectedRunOriginalDatasetSha = selectedRun?.payload?.result?.dataset_sha256 as string | undefined
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setFormErr(null)
-    let parsedMetrics: Record<string, number> = {}
+
+    if (!analysisRecordId.trim()) {
+      setFormErr(t(lang, '재현 대상 분석 실행을 선택해야 합니다.', 'Select a succeeded analysis run to reproduce.'))
+      return
+    }
+    const cleanMethodSha = methodSha.trim().toLowerCase()
+    const cleanDatasetSha = datasetSha.trim().toLowerCase()
+    if (!SHA256_RE.test(cleanMethodSha)) {
+      setFormErr(t(lang, '방법 SHA-256은 64자리 소문자 16진수여야 합니다.', 'Method SHA-256 must be a 64-character lowercase hex string.'))
+      return
+    }
+    if (!SHA256_RE.test(cleanDatasetSha)) {
+      setFormErr(t(lang, '데이터셋 SHA-256은 64자리 소문자 16진수여야 합니다.', 'Dataset SHA-256 must be a 64-character lowercase hex string.'))
+      return
+    }
+    if (independentData && selectedRunOriginalDatasetSha && cleanDatasetSha === selectedRunOriginalDatasetSha) {
+      setFormErr(
+        t(
+          lang,
+          '원본 분석과 동일한 데이터셋 SHA-256을 사용한 경우 "독립 데이터"를 선택할 수 없습니다. 동일 데이터 재실행이라면 체크를 해제하세요.',
+          'independent_data cannot be true when dataset_sha256 matches the original run. Uncheck it for a same-dataset rerun or provide the independent dataset SHA-256.',
+        ),
+      )
+      return
+    }
+
+    const parsedMetrics: Record<string, number> = {}
     if (metricsText.trim()) {
+      let raw: unknown
       try {
-        const raw = JSON.parse(metricsText)
-        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-          setFormErr(t(lang, '지표(Metrics)는 JSON 객체 형식이어야 합니다. 예: {"mae": 1.24}', 'Metrics must be a JSON object, e.g. {"mae": 1.24}'))
-          return
-        }
-        parsedMetrics = raw
+        raw = JSON.parse(metricsText)
       } catch {
         setFormErr(t(lang, '지표 JSON 형식을 확인해 주세요.', 'Invalid JSON syntax in metrics field.'))
         return
       }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        setFormErr(
+          t(
+            lang,
+            '지표(Metrics)는 JSON 객체 형식이어야 합니다. 예: {"mae": 1.24}',
+            'Metrics must be a JSON object, e.g. {"mae": 1.24}',
+          ),
+        )
+        return
+      }
+      const entries = Object.entries(raw as Record<string, unknown>)
+      if (entries.length > 100) {
+        setFormErr(t(lang, '지표는 최대 100개까지 입력할 수 있습니다.', 'Metrics may contain at most 100 entries.'))
+        return
+      }
+      for (const [k, v] of entries) {
+        if (!k.trim() || k.length > 120) {
+          setFormErr(t(lang, '지표 이름은 비어 있을 수 없으며 120자 이하이어야 합니다.', 'Metric names must be non-blank and at most 120 characters.'))
+          return
+        }
+        if (typeof v !== 'number' || !Number.isFinite(v)) {
+          setFormErr(
+            t(
+              lang,
+              `지표 "${k}"의 값은 유한한 숫자여야 합니다 (문자열·불리언·null·NaN 불가).`,
+              `Metric "${k}" must be a finite number (strings, booleans, null, and NaN are rejected).`,
+            ),
+          )
+          return
+        }
+        parsedMetrics[k] = v
+      }
     }
+
     const ok = await onSubmitReport({
       reproducer: reproducer.trim(),
-      method_sha256: methodSha.trim(),
-      dataset_sha256: datasetSha.trim(),
+      analysis_record_id: analysisRecordId.trim(),
+      method_sha256: cleanMethodSha,
+      dataset_sha256: cleanDatasetSha,
+      independent_data: independentData,
       outcome,
       metrics: parsedMetrics,
       notes: notes.trim(),
-      independent_data: independentData,
     })
     if (ok) {
       setModalOpen(false)
@@ -502,8 +732,9 @@ export function IndependentReproductionCard({
         action={
           <button
             type="button"
+            disabled={analysisRuns.length === 0}
             onClick={openModal}
-            className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200"
+            className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>{t(lang, '재현 보고서 기록', 'Record Report')}</span>
@@ -514,43 +745,59 @@ export function IndependentReproductionCard({
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
             {evidenceLevel === 'L3'
               ? t(lang, '독립 재현(L3)이 확인되었습니다.', 'Independent reproduction (L3) confirmed.')
-              : t(
-                  lang,
-                  '아직 기록된 독립 재현 보고서가 없습니다. 독립 데이터셋이나 별도 환경에서 결과를 검증한 뒤 보고서를 기록하세요.',
-                  'No independent reproduction reports recorded yet. Record verified independent replication attempts here.',
-                )}
+              : analysisRuns.length === 0
+                ? t(
+                    lang,
+                    '재현 보고서를 기록하려면 먼저 성공한 격리 분석 실행이 필요합니다.',
+                    'A succeeded analysis run is required before recording a reproduction report.',
+                  )
+                : t(
+                    lang,
+                    '아직 기록된 독립 재현 보고서가 없습니다. 독립 데이터셋이나 별도 환경에서 결과를 검증한 뒤 보고서를 기록하세요.',
+                    'No independent reproduction reports recorded yet. Record verified independent replication attempts here.',
+                  )}
           </div>
         ) : (
           <ul className="space-y-2.5">
             {reproductions.map((rep) => (
               <li
                 key={rep.id}
-                onClick={() => onSelectRecord(rep.id)}
-                className="cursor-pointer rounded-lg border border-teal-200/80 bg-teal-50/40 p-3 text-xs transition hover:border-teal-400 dark:border-teal-900/60 dark:bg-teal-950/20"
+                className="rounded-lg border border-teal-200/80 bg-teal-50/40 p-3 text-xs transition hover:border-teal-400 dark:border-teal-900/60 dark:bg-teal-950/20"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone={statusTone(rep.outcome)}>
-                      {REPRODUCTION_OUTCOME_LABEL[rep.outcome]?.[lang] ?? rep.outcome}
-                    </Badge>
-                    <Badge tone={rep.independent_data ? 'verified' : 'attention'}>
-                      {rep.independent_data
-                        ? t(lang, '독립 데이터', 'Independent Data')
-                        : t(lang, '동일 데이터', 'Same Data')}
-                    </Badge>
+                <button
+                  type="button"
+                  onClick={() => onSelectRecord(rep.id)}
+                  className="block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={statusTone(rep.outcome)}>
+                        {REPRODUCTION_OUTCOME_LABEL[rep.outcome]?.[lang] ?? rep.outcome}
+                      </Badge>
+                      <Badge tone={rep.independent_data ? 'verified' : 'attention'}>
+                        {rep.independent_data
+                          ? t(lang, '독립 데이터', 'Independent Data')
+                          : t(lang, '동일 데이터', 'Same Data')}
+                      </Badge>
+                      <Badge tone={rep.current_lineage ? 'verified' : 'neutral'}>
+                        {rep.current_lineage
+                          ? STANDINGS_LABEL.current_lineage[lang]
+                          : STANDINGS_LABEL.historical_lineage[lang]}
+                      </Badge>
+                    </div>
+                    {rep.created_at && (
+                      <span className="font-mono text-[10px] text-slate-400">
+                        {formatDateTime(rep.created_at, lang)}
+                      </span>
+                    )}
                   </div>
-                  {rep.created_at && (
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {formatDateTime(rep.created_at, lang)}
-                    </span>
+                  <div className="mt-1.5 font-mono text-[11px] font-medium text-slate-800 dark:text-slate-200">
+                    {t(lang, '수행자', 'Reproducer')}: {rep.reproducer}
+                  </div>
+                  {rep.notes && (
+                    <p className="mt-1 line-clamp-2 leading-5 text-slate-600 dark:text-slate-300">{rep.notes}</p>
                   )}
-                </div>
-                <div className="mt-1.5 font-mono text-[11px] font-medium text-slate-800 dark:text-slate-200">
-                  {t(lang, '수행자', 'Reproducer')}: {rep.reproducer}
-                </div>
-                {rep.notes && (
-                  <p className="mt-1 line-clamp-2 leading-5 text-slate-600 dark:text-slate-300">{rep.notes}</p>
-                )}
+                </button>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   {rep.method_sha256 && <HashChip hash={rep.method_sha256} label="METHOD" />}
                   {rep.dataset_sha256 && <HashChip hash={rep.dataset_sha256} label="DATA" />}
@@ -573,10 +820,35 @@ export function IndependentReproductionCard({
       >
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {formErr && (
-            <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200">
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
+            >
               {formErr}
             </div>
           )}
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {t(lang, '재현 대상 분석 실행 (Analysis Run)', 'Target Analysis Run')}
+            </label>
+            <select
+              required
+              value={analysisRecordId}
+              onChange={(e) => handleRunChange(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+            >
+              {analysisRuns.map((run) => {
+                const methodId = run.payload?.result?.method?.id ?? 'run'
+                return (
+                  <option key={run.id} value={run.id}>
+                    r{run.revision} · {methodId} · {shortHash(run.id, 10)}
+                    {run.id === defaultAnalysisRunId ? ` (${t(lang, '현재 승인/최신', 'current')})` : ''}
+                  </option>
+                )
+              })}
+            </select>
+          </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -616,7 +888,7 @@ export function IndependentReproductionCard({
                 required
                 value={methodSha}
                 onChange={(e) => setMethodSha(e.target.value)}
-                placeholder="sha256…"
+                placeholder="64-hex sha256…"
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
@@ -629,7 +901,7 @@ export function IndependentReproductionCard({
                 required
                 value={datasetSha}
                 onChange={(e) => setDatasetSha(e.target.value)}
-                placeholder="sha256…"
+                placeholder="64-hex sha256…"
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
@@ -645,15 +917,15 @@ export function IndependentReproductionCard({
             <span>
               {t(
                 lang,
-                '독립적인 외부/보류 데이터셋에서 재현을 수행했습니다 (L3 등급 승격 요건)',
-                'Performed on an independent held-out or external dataset (required for L3)',
+                '독립적인 외부/보류 데이터셋에서 재현을 수행했습니다 (원본과 다른 데이터 SHA-256 필요 · L3 요건)',
+                'Performed on an independent held-out or external dataset (requires distinct dataset SHA-256 · required for L3)',
               )}
             </span>
           </label>
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              {t(lang, '측정 지표 JSON (선택)', 'Observed Metrics JSON (Optional)')}
+              {t(lang, '측정 지표 JSON (선택 · 모든 값은 숫자)', 'Observed Metrics JSON (Optional · Finite Numbers Only)')}
             </label>
             <input
               value={metricsText}
@@ -701,5 +973,232 @@ export function IndependentReproductionCard({
         </form>
       </Modal>
     </>
+  )
+}
+
+export function ReservedBasinEvaluationCard({
+  action,
+  evaluations,
+  lang,
+  busy,
+  onSelectRecord,
+  onRunEvaluation,
+}: {
+  action: ReservedEvaluationAction | null | undefined
+  evaluations: ReservedEvaluation[]
+  lang: Lang
+  busy: boolean
+  onSelectRecord: (id: string) => void
+  onRunEvaluation: (reservedSha256: string | null) => Promise<void>
+}) {
+  const prepared = action?.prepared_reserved_sha256 ?? []
+  const [selectedSha, setSelectedSha] = useState<string>(prepared[0] ?? '')
+  const [confirmed, setConfirmed] = useState(false)
+
+  useEffect(() => {
+    if (prepared.length > 0 && !prepared.includes(selectedSha)) {
+      setSelectedSha(prepared[0])
+    } else if (prepared.length === 0) {
+      setSelectedSha('')
+    }
+  }, [prepared, selectedSha])
+
+  if (!action && evaluations.length === 0) return null
+
+  const handleRun = async () => {
+    if (!action?.eligible || !confirmed) return
+    await onRunEvaluation(selectedSha || null)
+    setConfirmed(false)
+  }
+
+  return (
+    <Panel
+      title={
+        <span className="flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
+          <Lock className="h-4 w-4" />
+          <span>{t(lang, '예비 유역 보류(Holdout) 평가', 'Reserved-Basin Holdout Evaluation')}</span>
+        </span>
+      }
+      subtitle={
+        action
+          ? lang === 'ko'
+            ? action.label_ko
+            : action.label_en
+          : t(
+              lang,
+              'G4 개발 표본에서 동결된 예측기를 미열람 예비 유역에 단 1회 평가합니다.',
+              'Scores the frozen G4 development predictors once against the separately prepared reserved gauge.',
+            )
+      }
+      action={
+        action ? (
+          <Badge tone={action.eligible ? 'verified' : 'neutral'}>{action.evidence_class}</Badge>
+        ) : undefined
+      }
+    >
+      <div className="space-y-4">
+        {action && (
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    {lang === 'ko' ? action.label_ko : action.label_en}
+                  </span>
+                  <Badge tone="info">{action.method}</Badge>
+                </div>
+                {action.reason && (
+                  <p className="text-xs text-slate-600 dark:text-slate-400">{action.reason}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={
+                  !action.eligible ||
+                  !confirmed ||
+                  busy ||
+                  (prepared.length > 1 && !selectedSha)
+                }
+                onClick={handleRun}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-500 disabled:cursor-not-allowed disabled:bg-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>
+                  {busy
+                    ? t(lang, '평가 실행 중…', 'Evaluating…')
+                    : t(lang, '예비 유역 1회 평가 실행', 'Run Single Reserved Evaluation')}
+                </span>
+              </button>
+            </div>
+
+            {prepared.length > 1 && (
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                  {t(lang, '준비된 예비 유역 파일 선택 (SHA-256)', 'Select Prepared Reserved Gauge (SHA-256)')}
+                </label>
+                <select
+                  value={selectedSha}
+                  onChange={(e) => setSelectedSha(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {prepared.map((sha) => (
+                    <option key={sha} value={sha}>
+                      {sha}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {prepared.length === 1 && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>{t(lang, '준비된 예비 유역 다이제스트', 'Prepared reserved gauge')}:</span>
+                <HashChip hash={prepared[0]} label="SHA-256" />
+              </div>
+            )}
+
+            {action.eligible && (
+              <label className="flex items-start gap-2 rounded-lg border border-amber-300/80 bg-amber-50/80 px-3 py-2.5 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                  className="mt-0.5 rounded border-amber-400"
+                />
+                <span>
+                  {t(
+                    lang,
+                    '승인된 G4 동결 예측기를 예비 유역 보류 데이터에 단 1회 평가함을 명시적으로 확인합니다 (성공 시 해당 프로젝트의 보류 평가는 소진됩니다).',
+                    'I explicitly confirm running the frozen G4 development predictors once on the reserved held-out basin (confirm_reserved_once; a succeeded run spends this project holdout).',
+                  )}
+                </span>
+              </label>
+            )}
+          </div>
+        )}
+
+        {evaluations.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              {t(lang, `기록된 예비 유역 평가 (${evaluations.length})`, `Recorded Reserved Evaluations (${evaluations.length})`)}
+            </div>
+            <ul className="space-y-2.5">
+              {evaluations.map((ev) => (
+                <li
+                  key={ev.id}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/60"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectRecord(ev.id)}
+                    className="block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-bold text-slate-900 dark:text-slate-100">r{ev.revision}</span>
+                        <Badge tone={statusTone(ev.status)}>{statusName(ev.status, lang)}</Badge>
+                        <Badge tone={ev.current_lineage ? 'verified' : 'neutral'}>
+                          {ev.current_lineage
+                            ? STANDINGS_LABEL.current_lineage[lang]
+                            : STANDINGS_LABEL.historical_lineage[lang]}
+                        </Badge>
+                        {ev.paired_days !== null && (
+                          <span className="font-mono text-[11px] text-slate-500">
+                            n = {ev.paired_days.toLocaleString()} {t(lang, '일', 'days')}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-[10px] text-slate-400">
+                        {formatDateTime(ev.created_at, lang)}
+                      </span>
+                    </div>
+
+                    {ev.error && (
+                      <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-mono text-[11px] text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+                        {ev.error}
+                      </div>
+                    )}
+
+                    {ev.metrics && Object.keys(ev.metrics).length > 0 && (
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        {Object.entries(ev.metrics).map(([k, v]) => (
+                          <div
+                            key={k}
+                            className="flex items-center justify-between rounded border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5 font-mono dark:border-slate-800 dark:bg-slate-950/50"
+                          >
+                            <span className="text-[10px] text-slate-500">{k.replace(/_/g, ' ').toUpperCase()}</span>
+                            <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                              {typeof v === 'number' ? v.toFixed(4) : String(v)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {ev.lab_prior_uses.length > 0 && (
+                      <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {t(
+                            lang,
+                            `동일 예비 유역 파일이 이 연구소의 다른 프로젝트 ${ev.lab_prior_uses.length}건에서 이미 평가되었습니다: ${ev.lab_prior_uses.map((u) => u.project_id).join(', ')}`,
+                            `Disclosed lab prior uses (${ev.lab_prior_uses.length}) of this reserved gauge in other projects: ${ev.lab_prior_uses.map((u) => u.project_id).join(', ')}`,
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </button>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <HashChip hash={ev.reserved_sha256} label="RESERVED" />
+                    <HashChip hash={ev.development_run_id} label="DEV RUN" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </Panel>
   )
 }

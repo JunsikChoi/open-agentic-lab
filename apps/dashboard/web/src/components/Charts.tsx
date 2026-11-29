@@ -128,12 +128,27 @@ export function AnalysisMetricsChart({
       ? result.manifest.units
       : typeof result.manifest?.units?.observed === 'string'
         ? result.manifest.units.observed
-        : ''
+        : typeof result.reserved_dataset?.units === 'string'
+          ? result.reserved_dataset.units
+          : typeof result.reserved_dataset?.units?.observed === 'string'
+            ? result.reserved_dataset.units.observed
+            : ''
 
   const metricPairs = Object.entries(metrics)
-  const maxVal = Math.max(...metricPairs.map(([, v]) => v), 0.001)
-  const monthlyMedians: (number | null)[] | undefined = result.training_monthly_medians
-  const pooledMedian: number | undefined = result.training_pooled_median
+  const numericValues = metricPairs
+    .map(([, v]) => v)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+  const hasNegative = numericValues.some((v) => v < 0)
+  const maxVal = Math.max(...numericValues, 0.0001)
+  const maxAbs = Math.max(...numericValues.map((v) => Math.abs(v)), 0.0001)
+  const allErrorMetrics = metricPairs.every(([k]) =>
+    k
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .some((tok) => ['mae', 'rmse', 'mse', 'error', 'loss'].includes(tok)),
+  )
+  const monthlyMedians: (number | null)[] | undefined = result.training_monthly_medians ?? result.frozen_monthly_medians
+  const pooledMedian: number | undefined = result.training_pooled_median ?? result.frozen_pooled_median
   const fallbackMonths: number[] = result.fallback_months ?? []
 
   return (
@@ -142,7 +157,9 @@ export function AnalysisMetricsChart({
       <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-            {t(lang, '오차 지표 비교 (낮을수록 유리)', 'Error Metric Comparison (Lower is Better)')}
+            {allErrorMetrics
+              ? t(lang, '오차 지표 비교 (낮을수록 유리)', 'Error Metric Comparison (Lower is Better)')
+              : t(lang, '측정 지표 비교', 'Measured Metric Comparison')}
           </div>
           <div className="flex items-center gap-2 font-mono text-[11px] text-slate-500">
             {units && <span>{t(lang, '단위', 'Units')}: {units}</span>}
@@ -156,8 +173,13 @@ export function AnalysisMetricsChart({
         </div>
         <div className="space-y-3">
           {metricPairs.map(([key, value], idx) => {
-            const pct = Math.max(4, Math.round((value / maxVal) * 100))
+            const isNumeric = typeof value === 'number' && Number.isFinite(value)
             const isBaseline = key.includes('baseline') || key.includes('pooled')
+            const barColor = isBaseline
+              ? 'bg-slate-500 dark:bg-slate-400'
+              : idx === 0
+                ? 'bg-blue-600 dark:bg-blue-400'
+                : 'bg-emerald-600 dark:bg-emerald-400'
             return (
               <div key={key} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
@@ -165,21 +187,33 @@ export function AnalysisMetricsChart({
                     {key.replace(/_/g, ' ').toUpperCase()}
                   </span>
                   <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                    {typeof value === 'number' ? value.toFixed(4) : String(value)} {units}
+                    {isNumeric ? value.toFixed(4) : String(value)} {units}
                   </span>
                 </div>
-                <div className="h-3 w-full overflow-hidden rounded-md bg-slate-200/80 dark:bg-slate-800">
-                  <div
-                    className={`h-full rounded-md ${
-                      isBaseline
-                        ? 'bg-slate-500 dark:bg-slate-400'
-                        : idx === 0
-                          ? 'bg-blue-600 dark:bg-blue-400'
-                          : 'bg-emerald-600 dark:bg-emerald-400'
-                    }`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
+                {hasNegative ? (
+                  <div className="relative h-3 w-full overflow-hidden rounded-md bg-slate-200/80 dark:bg-slate-800">
+                    <div className="absolute inset-y-0 left-1/2 w-px bg-slate-400 dark:bg-slate-500" />
+                    {isNumeric && value !== 0 && (
+                      <div
+                        className={`absolute inset-y-0 rounded-sm ${value < 0 ? 'bg-rose-500 dark:bg-rose-400' : barColor}`}
+                        style={
+                          value < 0
+                            ? { right: '50%', width: `${Math.min(50, (Math.abs(value) / maxAbs) * 50)}%` }
+                            : { left: '50%', width: `${Math.min(50, (value / maxAbs) * 50)}%` }
+                        }
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <div className="h-3 w-full overflow-hidden rounded-md bg-slate-200/80 dark:bg-slate-800">
+                    {isNumeric && value > 0 && (
+                      <div
+                        className={`h-full rounded-md ${barColor}`}
+                        style={{ width: `${Math.min(100, (value / maxVal) * 100)}%` }}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             )
           })}
@@ -335,13 +369,17 @@ export function RunComparisonChart({
   const allValues = runs.flatMap((r) =>
     metricKeys.map((k) => r.metrics[k]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v)),
   )
-  const rawMax = Math.max(...allValues, 0.0001)
-  const ceiling = rawMax * 1.18
+  const rawMin = Math.min(0, ...allValues)
+  const rawMax = Math.max(0, ...allValues)
+  const hasNegative = rawMin < 0
+  const maxBound = rawMax > 0 ? rawMax * 1.18 : hasNegative ? 0 : 1
+  const minBound = hasNegative ? rawMin * 1.18 : 0
+  const range = Math.max(maxBound - minBound, 0.0001)
 
   const padLeft = 56
   const padRight = 20
   const padTop = 26
-  const padBottom = 46
+  const padBottom = hasNegative ? 56 : 46
   const plotH = 180
   const barW = runs.length <= 2 ? 36 : runs.length === 3 ? 28 : 22
   const innerGap = 6
@@ -350,7 +388,15 @@ export function RunComparisonChart({
   const plotW = Math.max(420, metricKeys.length * (groupW + groupGap) + groupGap)
   const svgW = padLeft + plotW + padRight
   const svgH = padTop + plotH + padBottom
-  const ticks = [0, 0.25, 0.5, 0.75, 1]
+  const valueToY = (v: number) => padTop + ((maxBound - v) / range) * plotH
+  const zeroY = valueToY(0)
+  const tickValues = [0, 0.25, 0.5, 0.75, 1].map((frac) => minBound + (maxBound - minBound) * frac)
+  const fmtTick = (val: number) => {
+    const abs = Math.abs(val)
+    if (abs >= 100) return val.toFixed(1)
+    if (abs >= 1) return val.toFixed(2)
+    return val.toFixed(3)
+  }
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/60">
@@ -407,20 +453,20 @@ export function RunComparisonChart({
             `Grouped bar chart comparing metrics across ${runs.length} analysis runs`,
           )}
         >
-          {/* Y-axis gridlines & labels (strictly 0-based) */}
-          {ticks.map((frac) => {
-            const val = ceiling * frac
-            const y = padTop + plotH - frac * plotH
+          {/* Y-axis gridlines & labels (strictly 0-anchored) */}
+          {tickValues.map((val, tIdx) => {
+            const y = valueToY(val)
+            const isZero = Math.abs(val) < 1e-9
             return (
-              <g key={frac}>
+              <g key={tIdx}>
                 <line
                   x1={padLeft}
                   x2={svgW - padRight}
                   y1={y}
                   y2={y}
-                  className={frac === 0 ? 'stroke-slate-300 dark:stroke-slate-700' : 'stroke-slate-200/80 dark:stroke-slate-800'}
-                  strokeWidth={frac === 0 ? 1.2 : 1}
-                  strokeDasharray={frac === 0 ? undefined : '3 3'}
+                  className={isZero ? 'stroke-slate-300 dark:stroke-slate-700' : 'stroke-slate-200/80 dark:stroke-slate-800'}
+                  strokeWidth={isZero ? 1.2 : 1}
+                  strokeDasharray={isZero ? undefined : '3 3'}
                 />
                 <text
                   x={padLeft - 8}
@@ -428,11 +474,21 @@ export function RunComparisonChart({
                   textAnchor="end"
                   className="fill-slate-500 font-mono text-[10px] dark:fill-slate-400"
                 >
-                  {val >= 100 ? val.toFixed(1) : val >= 1 ? val.toFixed(2) : val.toFixed(3)}
+                  {fmtTick(val)}
                 </text>
               </g>
             )
           })}
+          {hasNegative && (
+            <line
+              x1={padLeft}
+              x2={svgW - padRight}
+              y1={zeroY}
+              y2={zeroY}
+              className="stroke-slate-400 dark:stroke-slate-600"
+              strokeWidth={1.3}
+            />
+          )}
 
           {/* Y-axis unit caption */}
           {unitText && (
@@ -459,7 +515,7 @@ export function RunComparisonChart({
                       <text
                         key={run.id}
                         x={x + barW / 2}
-                        y={padTop + plotH - 6}
+                        y={zeroY - 6}
                         textAnchor="middle"
                         className="fill-slate-400 font-mono text-[9px]"
                       >
@@ -467,28 +523,50 @@ export function RunComparisonChart({
                       </text>
                     )
                   }
-                  const barH = Math.max(2, (Math.max(0, val) / ceiling) * plotH)
-                  const y = padTop + plotH - barH
                   const fill = COMPARE_PALETTE[rIdx % COMPARE_PALETTE.length]
+                  if (val === 0) {
+                    return (
+                      <g key={run.id}>
+                        <line x1={x} x2={x + barW} y1={zeroY} y2={zeroY} stroke={fill} strokeWidth={2}>
+                          <title>{`r${run.revision} · ${metricLabel}: 0.0000 ${run.units}`}</title>
+                        </line>
+                        <text
+                          x={x + barW / 2}
+                          y={Math.max(padTop + 10, zeroY - 5)}
+                          textAnchor="middle"
+                          className="fill-slate-700 font-mono text-[9px] font-semibold dark:fill-slate-200"
+                        >
+                          0.000
+                        </text>
+                      </g>
+                    )
+                  }
+                  const valY = valueToY(val)
+                  const isNeg = val < 0
+                  const y = isNeg ? zeroY : valY
+                  const barH = Math.max(1.5, Math.abs(valY - zeroY))
+                  const labelY = isNeg
+                    ? Math.min(padTop + plotH + 10, y + barH + 10)
+                    : Math.max(padTop + 10, y - 5)
                   return (
                     <g key={run.id}>
-                      <rect x={x} y={y} width={barW} height={barH} rx={4} fill={fill} fillOpacity={0.9}>
+                      <rect x={x} y={y} width={barW} height={barH} rx={3} fill={fill} fillOpacity={0.9}>
                         <title>{`r${run.revision} · ${metricLabel}: ${val.toFixed(4)} ${run.units}`}</title>
                       </rect>
                       <text
                         x={x + barW / 2}
-                        y={Math.max(padTop + 10, y - 5)}
+                        y={labelY}
                         textAnchor="middle"
                         className="fill-slate-700 font-mono text-[9px] font-semibold dark:fill-slate-200"
                       >
-                        {val >= 100 ? val.toFixed(1) : val.toFixed(3)}
+                        {Math.abs(val) >= 100 ? val.toFixed(1) : val.toFixed(3)}
                       </text>
                     </g>
                   )
                 })}
                 <text
                   x={groupX + groupW / 2}
-                  y={padTop + plotH + 20}
+                  y={padTop + plotH + (hasNegative ? 30 : 20)}
                   textAnchor="middle"
                   className="fill-slate-700 text-[10px] font-semibold dark:fill-slate-300"
                 >

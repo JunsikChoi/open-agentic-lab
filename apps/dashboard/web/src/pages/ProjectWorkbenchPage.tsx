@@ -46,7 +46,13 @@ import {
 } from '../i18n'
 import type { ProjectWorkbench, ReproductionOutcome, ReproductionReport, StructuredClaim } from '../types'
 import { AnalysisMetricsChart } from '../components/Charts'
-import { ClaimEvidenceTable, IndependentReproductionCard, StructuredClaimsEditor } from '../components/ClaimsAndReproduction'
+import {
+  ClaimEvidenceTable,
+  IndependentReproductionCard,
+  ReservedBasinEvaluationCard,
+  StructuredClaimsEditor,
+  validateStructuredClaims,
+} from '../components/ClaimsAndReproduction'
 import { ProvenanceGraph } from '../components/ProvenanceGraph'
 import { RecordDrawer } from '../components/RecordDrawer'
 import { RunComparePanel } from '../components/RunComparePanel'
@@ -67,7 +73,7 @@ const STAGE_FIELDS: Record<string, string[]> = {
   review: ['findings', 'independence', 'conflicts', 'limitations'],
 }
 
-const LONG_FIELDS = new Set(['draft', 'limitations', 'hypothesis', 'falsifier', 'alternative', 'evaluation', 'partition', 'quality_limits', 'checks', 'findings', 'claim'])
+const LONG_FIELDS = new Set(['draft', 'limitations', 'ai_disclosure', 'hypothesis', 'falsifier', 'alternative', 'evaluation', 'partition', 'quality_limits', 'checks', 'findings', 'claim'])
 
 export function ProjectWorkbenchPage() {
   const { projectId } = useParams<{ projectId: string }>()
@@ -84,7 +90,6 @@ export function ProjectWorkbenchPage() {
   // Stage submission form state
   const [formState, setFormState] = useState<Record<string, string>>({})
   const [structuredClaims, setStructuredClaims] = useState<StructuredClaim[]>([])
-  const [confirmReservedOnce, setConfirmReservedOnce] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
 
   // Gate decision state
@@ -175,6 +180,13 @@ export function ProjectWorkbenchPage() {
   const handleSubmitArtifact = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!wb) return
+    if (wb.project.stage === 'manuscript' && structuredClaims.length > 0) {
+      const validationErr = validateStructuredClaims(structuredClaims, lang)
+      if (validationErr) {
+        notify('error', validationErr)
+        return
+      }
+    }
     setBusy('submit')
     try {
       const content: Record<string, any> = {}
@@ -182,14 +194,14 @@ export function ProjectWorkbenchPage() {
         content[k] = v
       }
       if (wb.project.stage === 'manuscript' && structuredClaims.length > 0) {
-        content.claims = structuredClaims.map((c, idx) => ({
-          id: c.id || `claim-${idx + 1}`,
+        content.claims = structuredClaims.map((c) => ({
+          id: c.id.trim(),
           text: c.text.trim(),
-          claim_type: c.claim_type,
+          claim_type: c.claim_type ?? 'descriptive',
           evidence_ids: c.evidence_ids,
           counter_evidence_ids: c.counter_evidence_ids,
-          status: c.status,
-          limitations: c.limitations.trim(),
+          status: c.status ?? 'supported',
+          limitations: (c.limitations ?? '').trim(),
         }))
       }
       await submitStageArtifact(wb.project.id, {
@@ -234,7 +246,7 @@ export function ProjectWorkbenchPage() {
     }
   }
 
-  const handleRunAnalysis = async (method: string, needsReservedConfirm = false) => {
+  const handleRunAnalysis = async (method: string) => {
     if (!wb) return
     setBusy(`run-${method}`)
     try {
@@ -242,9 +254,7 @@ export function ProjectWorkbenchPage() {
         revision: wb.project.revision,
         actor,
         method,
-        ...(needsReservedConfirm ? { confirm_reserved_once: true } : {}),
       })
-      setConfirmReservedOnce(false)
       if (result.status === 'changes_requested') {
         notify('error', t(lang, '격리 분석이 실패했습니다. 기록된 오류를 확인하세요.', 'Isolated analysis failed. Inspect the recorded run error.'))
       } else {
@@ -253,6 +263,45 @@ export function ProjectWorkbenchPage() {
       await Promise.all([load(), refreshAll()])
     } catch (error: any) {
       handleMutationError(error, 'Analysis execution failed')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleRunReservedEvaluation = async (reservedSha256: string | null) => {
+    if (!wb) return
+    setBusy('run-reserved')
+    try {
+      const result = await runAnalysis(wb.project.id, {
+        revision: wb.project.revision,
+        actor,
+        method: 'camels-eval-reserved',
+        confirm_reserved_once: true,
+        ...(reservedSha256 ? { reserved_sha256: reservedSha256 } : {}),
+      })
+      if (result.evaluation?.status === 'failed') {
+        notify(
+          'error',
+          result.evaluation.error ||
+            t(
+              lang,
+              '예비 유역 평가 실행이 실패했습니다. 기록된 오류를 확인하세요.',
+              'Reserved-basin evaluation failed. Inspect the recorded evaluation error.',
+            ),
+        )
+      } else {
+        notify(
+          'success',
+          t(
+            lang,
+            '예비 유역 독립 평가가 완료되어 불변 저널에 기록되었습니다.',
+            'Reserved-basin holdout evaluation succeeded and was recorded in the immutable journal.',
+          ),
+        )
+      }
+      await Promise.all([load(), refreshAll()])
+    } catch (error: any) {
+      handleMutationError(error, 'Reserved-basin evaluation failed')
     } finally {
       setBusy(null)
     }
@@ -335,14 +384,15 @@ export function ProjectWorkbenchPage() {
     }
   }
 
-  const handleRecordReproduction = async (input: {
+  const handleRecordReproduction = async (report: {
     reproducer: string
+    analysis_record_id: string
     method_sha256: string
     dataset_sha256: string
+    independent_data: boolean
     outcome: ReproductionOutcome
     metrics: Record<string, number>
     notes: string
-    independent_data: boolean
   }): Promise<boolean> => {
     if (!wb) return false
     setBusy('reproduction')
@@ -350,7 +400,7 @@ export function ProjectWorkbenchPage() {
       await recordReproduction(wb.project.id, {
         revision: wb.project.revision,
         actor,
-        ...input,
+        report,
       })
       await afterMutation(t(lang, '독립 재현 보고서가 불변 저널에 기록되었습니다.', 'Independent reproduction report recorded in the immutable journal.'))
       return true
@@ -390,16 +440,22 @@ export function ProjectWorkbenchPage() {
   const { project, evidence, accounting, stages, records, graph, available_role } = wb
   const selectedRecord = records.find((r) => r.id === selectedRecordId) ?? null
   const activeStageRecord = records.find((r) => r.id === wb.active_by_stage[project.stage]) ?? null
+  const succeededAnalysisRuns = [...records].reverse().filter((r) => r.kind === 'run' && r.payload?.status === 'succeeded')
   const latestAnalysisRun = [...records].reverse().find((r) => r.kind === 'run')
+  const acceptedAnalysisRunId = wb.accepted_by_stage['analysis']
+  const defaultAnalysisRunId =
+    (acceptedAnalysisRunId && succeededAnalysisRuns.some((r) => r.id === acceptedAnalysisRunId)
+      ? acceptedAnalysisRunId
+      : succeededAnalysisRuns[0]?.id) ?? ''
   const latestDataManifest = records.find((r) => r.id === wb.active_by_stage['data'])
   const latestManuscript = records.find((r) => r.id === wb.active_by_stage['manuscript'])
   const recentSuggestions = [...records].reverse().filter((r) => r.kind === 'provider_run' || r.kind === 'provider_reservation')
-  const allComparableRuns = records.filter((r) => ['run', 'provider_run', 'provider_reservation'].includes(r.kind))
+  const allComparableRuns = records.filter((r) => ['run', 'reserved_evaluation', 'provider_run', 'provider_reservation'].includes(r.kind))
   const isL3 = evidence.level === 'L3' || evidence.code === 'L3_reproduced'
 
-  // Progressive S1 support: normalize claims from wb.claims or synthesize from legacy single-claim manuscript
+  // S1 contract: use wb.claims directly when present; render legacy null fields truthfully as null
   const resolvedClaims: StructuredClaim[] = (() => {
-    if (Array.isArray(wb.claims) && wb.claims.length > 0) return wb.claims
+    if (Array.isArray(wb.claims)) return wb.claims
     const content = latestManuscript?.payload?.content
     if (Array.isArray(content?.claims) && content.claims.length > 0) return content.claims
     if (content?.claim) {
@@ -408,41 +464,33 @@ export function ProjectWorkbenchPage() {
         {
           id: 'claim-1',
           text: String(content.claim),
-          claim_type: 'descriptive',
+          claim_type: null,
           evidence_ids: basisId ? [String(basisId)] : [],
           counter_evidence_ids: [],
-          status: basisId ? 'linked' : 'insufficient',
-          limitations: String(content.limitations ?? ''),
+          status: null,
+          limitations: content.limitations != null ? String(content.limitations) : null,
+          source: 'legacy_claim',
         },
       ]
     }
     return []
   })()
 
-  // Progressive S1 support: normalize independent reproductions
-  const resolvedReproductions: ReproductionReport[] = (() => {
-    if (Array.isArray(wb.reproductions)) return wb.reproductions
-    return records
-      .filter((r) => r.kind === 'reproduction_report')
-      .map((r) => ({
-        id: r.id,
-        revision: r.revision,
-        reproducer: String(r.payload?.reproducer ?? r.payload?.actor ?? 'unknown'),
-        method_sha256: String(r.payload?.method_sha256 ?? ''),
-        dataset_sha256: String(r.payload?.dataset_sha256 ?? ''),
-        outcome: String(r.payload?.outcome ?? 'recorded'),
-        metrics: r.payload?.metrics,
-        notes: String(r.payload?.notes ?? ''),
-        independent_data: Boolean(r.payload?.independent_data),
-        created_at: r.created_at,
-        sha256: r.sha256,
-      }))
-  })()
+  // S1 contract: independent reproductions
+  const resolvedReproductions: ReproductionReport[] = Array.isArray(wb.reproductions) ? wb.reproductions : []
+  const resolvedReservedEvaluations = Array.isArray(wb.reserved_evaluations) ? wb.reserved_evaluations : []
+  const l3QualifiedIds = new Set(
+    evidence.synthetic
+      ? []
+      : resolvedReproductions
+          .filter((r) => r.current_lineage && r.independent_data === true && r.outcome === 'reproduced')
+          .map((r) => r.id),
+  )
 
   const showReproductionCard =
     wb.reproductions !== undefined ||
     resolvedReproductions.length > 0 ||
-    (Boolean(wb.accepted_by_stage['analysis']) && !evidence.synthetic)
+    succeededAnalysisRuns.length > 0
 
   const exportKind =
     wb.export.kind ??
@@ -452,7 +500,9 @@ export function ProjectWorkbenchPage() {
   const filteredRecords = [...records].reverse().filter((r) => {
     if (recordFilter === 'all') return true
     if (recordFilter === 'artifacts') return r.kind === 'artifact'
-    if (recordFilter === 'runs') return ['run', 'provider_run', 'provider_reservation', 'reproduction_report'].includes(r.kind)
+    if (recordFilter === 'runs') {
+      return ['run', 'reserved_evaluation', 'provider_run', 'provider_reservation', 'reproduction_report'].includes(r.kind)
+    }
     return ['gate_decision', 'revision', 'export_approval'].includes(r.kind)
   })
 
@@ -773,60 +823,39 @@ export function ProjectWorkbenchPage() {
                 )}
               >
                 <div className="space-y-3">
-                  {wb.analysis.methods.map((m) => {
-                    const needsReservedConfirm =
-                      m.id === 'camels-eval-reserved' || Boolean(m.requires_reserved_confirmation)
-                    return (
-                      <div
-                        key={m.id}
-                        className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                {lang === 'ko' ? m.label_ko : m.label_en}
-                              </span>
-                              <Badge tone={m.evidence_class === 'demo' ? 'demo' : 'info'}>{m.method_id}</Badge>
-                            </div>
-                            {m.reason && (
-                              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{m.reason}</p>
-                            )}
+                  {wb.analysis.methods.map((m) => (
+                    <div
+                      key={m.id}
+                      className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              {lang === 'ko' ? m.label_ko : m.label_en}
+                            </span>
+                            <Badge tone={m.evidence_class === 'demo' ? 'demo' : 'info'}>{m.method_id}</Badge>
                           </div>
-                          <button
-                            type="button"
-                            disabled={!m.eligible || !!busy || (needsReservedConfirm && !confirmReservedOnce)}
-                            onClick={() => handleRunAnalysis(m.id, needsReservedConfirm)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
-                          >
-                            <Play className="h-3.5 w-3.5" />
-                            <span>
-                              {busy === `run-${m.id}`
-                                ? t(lang, '격리 실행 중…', 'Running…')
-                                : t(lang, '격리 분석 실행', 'Execute Method')}
-                            </span>
-                          </button>
+                          {m.reason && (
+                            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{m.reason}</p>
+                          )}
                         </div>
-                        {needsReservedConfirm && m.eligible && (
-                          <label className="flex items-start gap-2 rounded-lg border border-amber-300/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-                            <input
-                              type="checkbox"
-                              checked={confirmReservedOnce}
-                              onChange={(e) => setConfirmReservedOnce(e.target.checked)}
-                              className="mt-0.5 rounded border-amber-400"
-                            />
-                            <span>
-                              {t(
-                                lang,
-                                '보류(Reserved) 독립 평가 데이터를 단 1회 공식 평가 용도로 열람·실행함을 명시적으로 확인합니다.',
-                                'I explicitly authorize one-time confirmatory evaluation on the reserved held-out basin.',
-                              )}
-                            </span>
-                          </label>
-                        )}
+                        <button
+                          type="button"
+                          disabled={!m.eligible || !!busy}
+                          onClick={() => handleRunAnalysis(m.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          <span>
+                            {busy === `run-${m.id}`
+                              ? t(lang, '격리 실행 중…', 'Running…')
+                              : t(lang, '격리 분석 실행', 'Execute Method')}
+                          </span>
+                        </button>
                       </div>
-                    )
-                  })}
+                    </div>
+                  ))}
                 </div>
               </Panel>
             )}
@@ -1067,6 +1096,18 @@ export function ProjectWorkbenchPage() {
               </Panel>
             )}
 
+            {/* Reserved-Basin Holdout Evaluation (S1 top-level action, available after G4 acceptance) */}
+            {(wb.reserved_evaluation_action || resolvedReservedEvaluations.length > 0) && (
+              <ReservedBasinEvaluationCard
+                action={wb.reserved_evaluation_action}
+                evaluations={resolvedReservedEvaluations}
+                lang={lang}
+                busy={busy === 'run-reserved'}
+                onSelectRecord={setSelectedRecordId}
+                onRunEvaluation={handleRunReservedEvaluation}
+              />
+            )}
+
             {/* Latest Analysis Visualization Summary */}
             {latestAnalysisRun && latestAnalysisRun.payload.result && project.stage !== 'analysis' && (
               <Panel
@@ -1183,22 +1224,19 @@ export function ProjectWorkbenchPage() {
               )}
             </Panel>
 
-            {/* Independent Reproduction & L3 Card (Progressive S1 Support) */}
+            {/* Independent Reproduction & L3 Card (S1 Contract) */}
             {showReproductionCard && (
               <IndependentReproductionCard
                 reproductions={resolvedReproductions}
+                analysisRuns={succeededAnalysisRuns}
+                defaultAnalysisRunId={defaultAnalysisRunId}
+                defaultDatasetSha={
+                  typeof latestDataManifest?.payload?.content?.sha256 === 'string'
+                    ? latestDataManifest.payload.content.sha256
+                    : ''
+                }
                 evidenceLevel={evidence.level}
                 isSynthetic={evidence.synthetic}
-                defaultMethodSha={
-                  latestAnalysisRun?.payload?.result?.method?.sha256 ??
-                  latestAnalysisRun?.sha256 ??
-                  ''
-                }
-                defaultDatasetSha={
-                  latestDataManifest?.payload?.content?.sha256 ??
-                  latestDataManifest?.sha256 ??
-                  ''
-                }
                 actor={actor}
                 lang={lang}
                 busy={busy === 'reproduction'}
@@ -1262,6 +1300,7 @@ export function ProjectWorkbenchPage() {
             edges={graph.edges}
             lang={lang}
             selectedId={selectedRecordId}
+            l3QualifiedIds={l3QualifiedIds}
             onSelect={setSelectedRecordId}
           />
         </Panel>
@@ -1319,7 +1358,9 @@ export function ProjectWorkbenchPage() {
                               ? `${t(lang, '독립 재현 보고서', 'Reproduction Report')} · ${
                                   REPRODUCTION_OUTCOME_LABEL[r.payload.outcome]?.[lang] ?? r.payload.outcome ?? ''
                                 }`
-                              : r.kind}
+                              : r.kind === 'reserved_evaluation'
+                                ? `${t(lang, '예비 유역 평가', 'Reserved-Basin Evaluation')} · ${statusName(r.payload.status ?? 'recorded', lang)}`
+                                : r.kind}
                     </span>
                     <Badge tone={statusTone(r.standing)}>
                       {STANDINGS_LABEL[r.standing ?? 'recorded']?.[lang] ?? r.standing}

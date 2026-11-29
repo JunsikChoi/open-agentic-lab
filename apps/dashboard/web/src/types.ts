@@ -208,45 +208,98 @@ export interface StageState {
 }
 
 export interface AnalysisMethodStatus {
-  id: 'fixture' | 'camels-run' | 'camels-eval-reserved' | string
+  id: 'fixture' | 'camels-run' | string
   method_id: string
   label_en: string
   label_ko: string
   eligible: boolean
   reason: string | null
   evidence_class: string
-  requires_reserved_confirmation?: boolean
 }
 
 export type ClaimType = 'descriptive' | 'predictive' | 'causal' | 'novelty' | 'methodological'
 export type ClaimStatus = 'supported' | 'qualified' | 'contradicted' | 'insufficient'
 
+export interface ClaimRecordSummary {
+  id: string
+  kind: string | null
+  stage?: string
+  label?: string
+  revision?: number
+  sha256?: string
+  standing: string
+  evidence_class?: string | null
+  status?: string | null
+}
+
 export interface StructuredClaim {
   id: string
   text: string
-  claim_type: ClaimType | string
+  claim_type: ClaimType | string | null
   evidence_ids: string[]
   counter_evidence_ids: string[]
-  status: ClaimStatus | string
-  limitations: string
-  evidence_records?: LabRecord[]
-  counter_evidence_records?: LabRecord[]
+  status: ClaimStatus | string | null
+  limitations: string | null
+  source?: 'claims' | 'legacy_claim' | string
+  manuscript_record_id?: string
+  evidence_records?: ClaimRecordSummary[]
+  counter_evidence_records?: ClaimRecordSummary[]
 }
 
 export type ReproductionOutcome = 'reproduced' | 'partially_reproduced' | 'failed' | 'contradictory'
 
 export interface ReproductionReport {
   id: string
-  revision?: number
+  revision: number
+  created_at: string
+  sha256: string
+  actor: string
   reproducer: string
+  analysis_record_id: string
+  outcome: ReproductionOutcome | string
+  independent_data: boolean
   method_sha256: string
   dataset_sha256: string
-  outcome: ReproductionOutcome | string
-  metrics?: Record<string, number | string | null>
+  method_matches_original: boolean
+  dataset_matches_original: boolean
+  metrics: Record<string, number>
+  original_metrics: Record<string, number> | null
   notes: string
-  independent_data: boolean
-  created_at?: string
-  sha256?: string
+  evidence_class: 'reproduction_report' | 'demo' | string
+  current_lineage: boolean
+}
+
+export interface ReservedEvaluation {
+  id: string
+  revision: number
+  created_at: string
+  sha256: string
+  actor: string
+  status: 'succeeded' | 'failed' | string
+  error: string | null
+  development_run_id: string
+  reserved_sha256: string
+  evidence_class: string
+  current_lineage: boolean
+  lab_prior_uses: { project_id: string; record_id: string }[]
+  metrics: Record<string, number> | null
+  paired_days: number | null
+  coverage: Record<string, any> | null
+  fallback_months: number[] | null
+  frozen_monthly_medians: (number | null)[] | null
+  frozen_pooled_median: number | null
+  reserved_dataset: Record<string, any> | null
+}
+
+export interface ReservedEvaluationAction {
+  method: 'camels-eval-reserved' | string
+  label_en: string
+  label_ko: string
+  eligible: boolean
+  reason: string | null
+  requires_confirmation: 'confirm_reserved_once' | string
+  prepared_reserved_sha256: string[]
+  evidence_class: string
 }
 
 export interface EligibleRole {
@@ -302,6 +355,10 @@ export interface ProjectWorkbench {
     synthetic: boolean
     label_en: string
     label_ko: string
+    reproductions?: number
+    independent_reproductions?: number
+    conflicting_reproductions?: number
+    reserved_evaluation_recorded?: boolean
   }
   accounting: {
     total_calls: number
@@ -325,6 +382,7 @@ export interface ProjectWorkbench {
     can_approve: boolean
     can_export: boolean
     reason: string | null
+    scope?: string
     kind?: 'synthetic_software_walkthrough' | 'empirical_local_bundle' | string | null
     bundle_kind?: 'synthetic_software_walkthrough' | 'empirical_local_bundle' | string | null
   }
@@ -333,6 +391,8 @@ export interface ProjectWorkbench {
   records: LabRecord[]
   claims?: StructuredClaim[]
   reproductions?: ReproductionReport[]
+  reserved_evaluations?: ReservedEvaluation[]
+  reserved_evaluation_action?: ReservedEvaluationAction | null
   graph: {
     nodes: GraphNode[]
     edges: GraphEdge[]

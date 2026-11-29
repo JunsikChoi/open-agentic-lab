@@ -38,11 +38,11 @@ make ui-build
 - `/projects/:id` — Interactive Project Workbench with:
   - Visual G1–G7 pipeline stepper and 409 stale-revision conflict recovery banner (`Reload Latest State`)
   - Schema-guided stage submission forms (with synthetic fixture and CAMELS-KR pilot templates plus optional structured multi-claim editor at G6)
-  - Human gate review panel and isolated analysis runner + metric comparison charts (with explicit confirmation support for reserved-basin evaluation when available)
-  - Dedicated **Run Compare** tab for side-by-side comparison of 2+ immutable runs across revisions (zero-baseline grouped SVG bar chart, exact metric Δ table, method SHA-256, conspicuous `SYNTHETIC DEMO` warnings, and provider run telemetry with truthful `Unknown` cost/tokens and `retry_of` links)
-  - Bounded agent role assistant (`mock` or explicit local `llama.cpp`) and progressive Independent Reproduction / L3 card
-  - Interactive SVG Provenance DAG (with zoom/reset controls, upstream/downstream hover lineage highlight, and `reproduces` / `contradicts` edge colors) + keyboard-accessible table view
-  - Immutable record inspector drawer, manuscript viewer with Claim-Evidence Review Table, and local bundle export (`synthetic_software_walkthrough` / `empirical_local_bundle`)
+  - Human gate review panel, isolated analysis runner + metric comparison charts, and dedicated **Reserved-Basin Holdout Evaluation** panel (`camels-eval-reserved` with explicit `confirm_reserved_once` checkbox, SHA-256 selector, and `lab_prior_uses` disclosure)
+  - Dedicated **Run Compare** tab for side-by-side comparison of 2+ immutable runs (including `reserved_evaluation` records) across revisions (zero-anchored grouped SVG bar chart handling negative/zero metrics cleanly, exact metric Δ table with directional coloring only for error metrics, truthful `method.sha256`, conspicuous `SYNTHETIC DEMO` warnings, and provider run telemetry with truthful `Unknown` cost/tokens and `retry_of` links)
+  - Bounded agent role assistant (`mock` or explicit local `llama.cpp`) and **Independent Reproduction / L3** card (`POST /api/v1/projects/{id}/reproductions` with target analysis run selector and strict numeric metrics validation)
+  - Interactive SVG Provenance DAG (with zoom/reset controls, upstream/downstream hover lineage highlight, and `reproduces` / `evaluated_by` / `contradicts` edge colors) + keyboard-accessible table view
+  - Immutable record inspector drawer, manuscript viewer with Claim-Evidence Review Table (rendering legacy `null` type/status truthfully as `Not specified`), and local bundle export (`synthetic_software_walkthrough` / `empirical_local_bundle`)
 - `/reviews` — Cross-project human review and approval queue.
 - `/inputs` — Pinned source verification, observation coverage charts, and project dataset manifests.
 - `/runs` — Cross-project analysis and agent run telemetry plus role quotas.

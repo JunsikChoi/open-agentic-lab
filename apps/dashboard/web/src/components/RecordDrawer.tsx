@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { AlertCircle, Bot, FileCheck2, Link2, ShieldAlert, X } from 'lucide-react'
 import type { LabRecord, Lang } from '../types'
 import {
@@ -28,14 +28,17 @@ export function RecordDrawer({
   onClose: () => void
   onSelectRecord: (id: string) => void
 }) {
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
   useEffect(() => {
     if (!record) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') onCloseRef.current()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [record, onClose])
+  }, [record])
 
   if (!record) return null
 
@@ -48,7 +51,7 @@ export function RecordDrawer({
   for (const r of payload.inputs ?? []) {
     if (r?.id && byId.has(r.id)) refs.push({ id: r.id, rel: 'input' })
   }
-  for (const key of ['artifact', 'draft', 'supersedes', 'claim_basis'] as const) {
+  for (const key of ['artifact', 'draft', 'supersedes', 'claim_basis', 'analysis', 'development_run'] as const) {
     if (payload[key]?.id && byId.has(payload[key].id)) {
       refs.push({ id: payload[key].id, rel: key })
     }
@@ -105,7 +108,9 @@ export function RecordDrawer({
                       ? `${t(lang, '독립 재현 보고서', 'Independent Reproduction Report')} · ${
                           REPRODUCTION_OUTCOME_LABEL[payload.outcome]?.[lang] ?? payload.outcome ?? ''
                         }`
-                      : record.kind}
+                      : record.kind === 'reserved_evaluation'
+                        ? `${t(lang, '예비 유역 보류 평가', 'Reserved-Basin Evaluation')} · ${statusName(payload.status ?? 'recorded', lang)}`
+                        : record.kind}
             </h2>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span>{formatDateTime(record.created_at, lang)}</span>
@@ -209,8 +214,8 @@ export function RecordDrawer({
             </div>
           )}
 
-          {/* Analysis Run Metrics & Charts */}
-          {record.kind === 'run' && payload.result && (
+          {/* Analysis Run / Reserved Evaluation Metrics & Charts */}
+          {(record.kind === 'run' || record.kind === 'reserved_evaluation') && payload.result && (
             <AnalysisMetricsChart result={payload.result} evidenceClass={payload.evidence_class} lang={lang} />
           )}
 

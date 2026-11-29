@@ -42,10 +42,12 @@ export function statusTone(status: string | null | undefined): BadgeTone {
     case 'current_input':
     case 'current_decision':
     case 'current_export_approval':
+    case 'current_lineage':
     case 'fresh':
     case 'reproduced':
     case 'supported':
-    case 'linked':
+    case 'independent_evaluation':
+    case 'reproduction_report':
     case 'L3':
     case 'L3_reproduced':
       return 'verified'
@@ -157,27 +159,51 @@ export function Modal({
   maxWidth?: string
 }) {
   const prevFocusRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
-    if (!open) return
-    prevFocusRef.current = document.activeElement as HTMLElement | null
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+    if (open) {
+      wasOpenRef.current = true
+      prevFocusRef.current = document.activeElement as HTMLElement | null
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') onCloseRef.current()
+      }
+      window.addEventListener('keydown', onKey)
+      const timer = window.setTimeout(() => {
+        const firstField = bodyRef.current?.querySelector<HTMLElement>(
+          'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])',
+        )
+        if (firstField) {
+          firstField.focus()
+        } else {
+          panelRef.current?.focus()
+        }
+      }, 10)
+      return () => {
+        window.clearTimeout(timer)
+        window.removeEventListener('keydown', onKey)
+      }
     }
-    window.addEventListener('keydown', onKey)
-    const timer = window.setTimeout(() => {
-      const firstInput = panelRef.current?.querySelector<HTMLElement>(
-        'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
-      )
-      firstInput?.focus()
-    }, 10)
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('keydown', onKey)
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false
       prevFocusRef.current?.focus?.()
+      prevFocusRef.current = null
     }
-  }, [open, onClose])
+  }, [open])
+
+  useEffect(() => {
+    return () => {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false
+        prevFocusRef.current?.focus?.()
+        prevFocusRef.current = null
+      }
+    }
+  }, [])
 
   if (!open) return null
   return (
@@ -192,7 +218,8 @@ export function Modal({
     >
       <div
         ref={panelRef}
-        className={`w-full ${maxWidth} max-h-[88vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700/80 dark:bg-[#0f172a]`}
+        tabIndex={-1}
+        className={`w-full ${maxWidth} max-h-[88vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl focus:outline-none dark:border-slate-700/80 dark:bg-[#0f172a]`}
       >
         <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-100 bg-white/95 px-5 py-4 backdrop-blur dark:border-slate-800 dark:bg-[#0f172a]/95">
           <div>
@@ -208,7 +235,7 @@ export function Modal({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        <div ref={bodyRef} className="p-5">{children}</div>
       </div>
     </div>
   )
