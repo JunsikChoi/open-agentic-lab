@@ -1,4 +1,4 @@
-import type { Lang } from './types'
+import type { DomainRegistry, Lang } from './types'
 
 export const DOMAINS_LABEL: Record<string, { ko: string; en: string }> = {
   hydrology: { ko: '수문학', en: 'Hydrology' },
@@ -6,6 +6,12 @@ export const DOMAINS_LABEL: Record<string, { ko: string; en: string }> = {
   climate_science: { ko: '기후과학', en: 'Climate Science' },
   environmental_monitoring: { ko: '환경 관측', en: 'Environmental Monitoring' },
   energy_data: { ko: '에너지 데이터', en: 'Energy Data' },
+}
+
+let activeDomainRegistry: DomainRegistry | null = null
+
+export function setDynamicDomainRegistry(registry: DomainRegistry | null | undefined) {
+  activeDomainRegistry = registry ?? null
 }
 
 export const STAGES_LABEL: Record<string, { ko: string; en: string; gate: string }> = {
@@ -45,6 +51,7 @@ export const STATUS_LABEL: Record<string, { ko: string; en: string }> = {
   qualified: { ko: '조건부 지지', en: 'Qualified' },
   contradicted: { ko: '반박됨', en: 'Contradicted' },
   insufficient: { ko: '근거 부족', en: 'Insufficient' },
+  ok: { ko: '성공', en: 'OK' },
 }
 
 export const CLAIM_TYPE_LABEL: Record<string, { ko: string; en: string }> = {
@@ -186,7 +193,16 @@ export function t(lang: Lang, ko: string, en: string): string {
   return lang === 'ko' ? ko : en
 }
 
-export function domainName(domain: string, lang: Lang): string {
+export function domainName(domain: string, lang: Lang, registry?: DomainRegistry | null): string {
+  const reg = registry ?? activeDomainRegistry
+  if (reg) {
+    for (const list of [reg.custom, reg.builtin, reg.presets]) {
+      const found = list?.find((item) => item.id === domain)
+      if (found) {
+        return lang === 'ko' ? found.label_ko || found.label_en : found.label_en
+      }
+    }
+  }
   return DOMAINS_LABEL[domain]?.[lang] ?? domain.replace(/_/g, ' ')
 }
 

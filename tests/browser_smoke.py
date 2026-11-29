@@ -13,8 +13,38 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from apps.api.server import LabHandler
+from packages.discovery.arxiv import ArxivLookup
 from packages.research_core import workflow
 from packages.research_core.store import Store
+
+SCRIPTED_ARXIV_ATOM = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/"
+      xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <opensearch:totalResults>2</opensearch:totalResults>
+  <entry>
+    <id>https://arxiv.org/abs/2401.10001v1</id>
+    <updated>2024-01-12T00:00:00Z</updated>
+    <published>2024-01-10T00:00:00Z</published>
+    <title>Joint-Embedding Predictive Architectures for Latent World Models</title>
+    <summary>We compare latent prediction objectives against pixel reconstruction on held-out video rollouts and observe lower error accumulation under distribution shift.</summary>
+    <author><name>A. Researcher</name></author>
+    <author><name>B. Scientist</name></author>
+    <arxiv:primary_category term="cs.LG"/>
+    <category term="cs.AI"/>
+  </entry>
+  <entry>
+    <id>https://arxiv.org/abs/2402.20002v2</id>
+    <updated>2024-02-15T00:00:00Z</updated>
+    <published>2024-02-14T00:00:00Z</published>
+    <title>Evaluating Predictive Energy-Based Rollouts Across Controlled Benchmarks</title>
+    <summary>Controlled benchmark measurements evaluating multi-step predictive accuracy and variance across deterministic world-model baselines.</summary>
+    <author><name>C. Analyst</name></author>
+    <arxiv:primary_category term="cs.CV"/>
+    <category term="cs.LG"/>
+  </entry>
+</feed>
+"""
 
 
 def _assert_no_overflow(page, label: str) -> None:
@@ -412,6 +442,143 @@ def check() -> None:
                         expect(page.get_by_role("heading", name="Discovery & Candidate Triage")).to_be_visible()
                         page.get_by_role("button", name="Crossref Metadata Cache").click()
                         expect(page.get_by_text("Bounded Crossref Bibliographic Lookup")).to_be_visible()
+
+                        # ------------------------------------------------------------------
+                        # 5. S3/S4-UI: Custom Domain Preset Registration (world_models)
+                        #    + Sequential Modal Typing + New Study Dropdown Check
+                        # ------------------------------------------------------------------
+                        page.get_by_role("tab", name="Custom Domains").click()
+                        expect(page.get_by_text("One-Click Starter Domain Presets")).to_be_visible()
+                        page.get_by_role("button", name="Register World Models & JEPA…").click()
+                        domain_dialog = page.get_by_role("dialog")
+                        expect(domain_dialog).to_be_visible()
+                        page.wait_for_timeout(40)
+
+                        # Sequential typing in actor & rationale confirms zero focus jumping
+                        actor_field = domain_dialog.locator("#cd-actor")
+                        actor_field.click()
+                        actor_field.fill("")
+                        actor_field.press_sequentially("e2e-domain-reviewer", delay=8)
+                        assert actor_field.input_value() == "e2e-domain-reviewer", (
+                            f"Domain modal focus jumped on actor: {actor_field.input_value()!r}"
+                        )
+                        rationale_field = domain_dialog.locator("#cd-rationale")
+                        rationale_field.click()
+                        rationale_field.press_sequentially("Benign empirical benchmark comparison on JEPA world models.", delay=5)
+                        assert rationale_field.input_value().endswith("JEPA world models."), (
+                            "Domain modal focus jumped on rationale"
+                        )
+                        domain_dialog.locator("input[type='checkbox']").check()
+                        domain_dialog.get_by_role("button", name="Register Domain").click()
+                        expect(domain_dialog).to_be_hidden()
+                        expect(page.get_by_text("Registered Custom Domains (1)")).to_be_visible()
+                        expect(page.get_by_text("world_models").first).to_be_visible()
+
+                        # Confirm world_models appears in New Study modal dropdown
+                        page.get_by_role("button", name="New Research Study").click()
+                        new_study_dialog = page.get_by_role("dialog")
+                        expect(new_study_dialog).to_be_visible()
+                        domain_options = new_study_dialog.locator("select option").all_text_contents()
+                        assert any("world_models" in opt and "World Models & JEPA" in opt for opt in domain_options), (
+                            f"Expected world_models in New Study dropdown, got {domain_options}"
+                        )
+                        page.keyboard.press("Escape")
+                        expect(new_study_dialog).to_be_hidden()
+
+                        # ------------------------------------------------------------------
+                        # 6. S3/S4-UI: Offline Cached arXiv Snapshot + Mock LLM Synthesis
+                        #    + UNVERIFIED LLM PROPOSAL Badge + Accept -> G1 Project
+                        # ------------------------------------------------------------------
+                        # Seed a cached snapshot offline via ArxivLookup with scripted transport (zero live network)
+                        ArxivLookup(store, transport=lambda _path: SCRIPTED_ARXIV_ATOM).search(
+                            "world_models",
+                            "JEPA OR world model predictive architecture LeCun",
+                            max_results=5,
+                        )
+                        page.goto(f"{root}/discover?tab=arxiv")
+                        expect(page.get_by_text("Live arXiv Paper Search")).to_be_visible()
+                        expect(page.get_by_text("export.arxiv.org")).to_be_visible()
+                        page.get_by_role("button", name="World Models & JEPA", exact=True).click()
+                        expect(page.get_by_text("Joint-Embedding Predictive Architectures for Latent World Models")).to_be_visible()
+                        expect(page.get_by_text("arXiv:2401.10001v1")).to_be_visible()
+
+                        # Run offline mock synthesis via the UI
+                        page.locator("#synth-focus").fill("Compare latent prediction losses vs pixel reconstruction on held-out rollouts")
+                        page.get_by_role("button", name="Synthesize Research Gaps").click()
+                        expect(page.get_by_text("UNVERIFIED LLM PROPOSAL").first).to_be_visible()
+                        expect(page.get_by_text("arXiv:2401.10001").first).to_be_visible()
+
+                        # Verify Korean UNVERIFIED badge text too
+                        _set_lang(page, "ko")
+                        expect(page.get_by_text("미검증 LLM 제안").first).to_be_visible()
+                        _set_lang(page, "en")
+
+                        # Accept synthesized proposal into a new G1 project
+                        page.get_by_role("button", name="Accept → Open Project (G1)").first.click()
+                        accept_synth_dialog = page.get_by_role("dialog")
+                        expect(accept_synth_dialog).to_be_visible()
+                        accept_inputs = accept_synth_dialog.locator("input")
+                        accept_inputs.nth(0).fill("Checked arXiv:2401.10001 abstract and equations.")
+                        accept_inputs.nth(1).fill("Checked recent JEPA literature for open evaluation gaps.")
+                        accept_inputs.nth(2).fill("Public benchmark video datasets under permissive licenses.")
+                        accept_inputs.nth(3).fill("Held-out rollout MAE comparison is falsifiable and bounded.")
+                        accept_synth_dialog.locator("textarea").fill("Accepted synthesized world-models proposal for G1 literature check.")
+                        accept_synth_dialog.get_by_role("button", name="Accept & Open Project").click()
+                        expect(page.get_by_text("G1 · Literature Submission")).to_be_visible()
+                        expect(page.get_by_text("World Models & JEPA").first).to_be_visible()
+
+                        # ------------------------------------------------------------------
+                        # 7. S3/S4-UI: Portal P1 Public Brief Import Validation (/discover?tab=import)
+                        # ------------------------------------------------------------------
+                        page.goto(f"{root}/discover?tab=import")
+                        expect(page.get_by_text("Validate & Import Public Problem Brief (Portal P1)")).to_be_visible()
+                        page.get_by_role("button", name="Load Installed Sample Brief").click()
+                        page.get_by_role("button", name="Validate Brief (Data-Only)").click()
+                        expect(page.get_by_text("Data-Only Brief Validation Report")).to_be_visible()
+                        expect(page.get_by_text("data_only: true")).to_be_visible()
+                        expect(page.get_by_text("executable_content: none")).to_be_visible()
+                        expect(page.get_by_text("Identical to Installed")).to_be_visible()
+
+                        # ------------------------------------------------------------------
+                        # 8. S3/S4-UI: Settings Provider Config + Offline Safeguards Eval (12/12)
+                        # ------------------------------------------------------------------
+                        page.goto(f"{root}/settings")
+                        expect(page.get_by_role("heading", name="Settings & Operational Status")).to_be_visible()
+                        page.locator("#cfg-default-model").fill("qwen2.5-7b-instruct")
+                        page.locator("#cfg-max-proj").fill("18")
+                        page.get_by_role("button", name="Save Provider Settings").click()
+                        expect(page.get_by_text("Revision r1")).to_be_visible()
+                        assert page.locator("#cfg-max-proj").input_value() == "18"
+                        assert page.locator("#cfg-default-model").input_value() == "qwen2.5-7b-instruct"
+
+                        # Run Offline Safeguards Evaluation Harness (12/12)
+                        page.get_by_role("button", name="Run Safeguards Eval").click()
+                        expect(page.get_by_text("12 / 12 Passed")).to_be_visible()
+                        expect(page.get_by_text("oal-offline-safeguards/v1")).to_be_visible()
+
+                        # Check Variable-Stars pilot section on /inputs
+                        page.goto(f"{root}/inputs")
+                        expect(page.get_by_text("Variable-Stars Cross-Survey Pilot Inputs")).to_be_visible()
+
+                        # ------------------------------------------------------------------
+                        # 9. Desktop (1440x900) & Mobile (360x800) Zero-Overflow Check
+                        #    across all S3/S4 views
+                        # ------------------------------------------------------------------
+                        for vp_w, vp_h in ((1440, 900), (360, 800)):
+                            page.set_viewport_size({"width": vp_w, "height": vp_h})
+                            for s3_route in (
+                                "/discover",
+                                "/discover?tab=arxiv",
+                                "/discover?tab=domains",
+                                "/discover?tab=import",
+                                "/settings",
+                                "/inputs",
+                                f"/projects/{seed_project['id']}",
+                            ):
+                                page.goto(f"{root}{s3_route}")
+                                page.wait_for_timeout(120)
+                                _assert_no_overflow(page, f"s3/s4 {s3_route} @ {vp_w}x{vp_h}")
+                        page.set_viewport_size({"width": 1280, "height": 900})
 
                         # Verify Reviews queue
                         page.goto(f"{root}/reviews")

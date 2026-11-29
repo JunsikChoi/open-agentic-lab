@@ -22,6 +22,12 @@ function extractSampleSize(record: LabRecord, lang: Lang): string | null {
   if (typeof result.paired_days === 'number') {
     return `n = ${result.paired_days.toLocaleString()} ${t(lang, '일', 'days')}`
   }
+  if (typeof result.coverage?.scored_objects === 'number') {
+    const obs = typeof result.coverage?.scored_observations === 'number'
+      ? ` (${result.coverage.scored_observations.toLocaleString()} ${t(lang, '관측', 'obs')})`
+      : ''
+    return `n = ${result.coverage.scored_objects} ${t(lang, '천체', 'objects')}${obs}`
+  }
   if (typeof result.row_count === 'number') {
     return `n = ${result.row_count.toLocaleString()} ${t(lang, '행', 'rows')}`
   }
@@ -34,7 +40,7 @@ function extractMethodInfo(record: LabRecord): { id: string; sha256: string | nu
     (typeof method?.id === 'string' && method.id) ||
     (typeof record.payload?.method_id === 'string' && record.payload.method_id) ||
     (record.kind === 'reserved_evaluation'
-      ? 'camels-eval-reserved'
+      ? 'reserved-evaluation'
       : record.payload?.evidence_class === 'demo'
         ? 'oal.fixture.mae'
         : 'analysis_run')
@@ -46,9 +52,11 @@ function extractMethodInfo(record: LabRecord): { id: string; sha256: string | nu
 }
 
 const LOWER_IS_BETTER_TOKENS = new Set(['mae', 'rmse', 'mse', 'error', 'loss'])
+const NON_ERROR_TOKENS = new Set(['improvement', 'correlation', 'count', 'excluded', 'observations'])
 
 function isLowerBetterMetric(metricKey: string): boolean {
   const tokens = metricKey.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  if (tokens.some((tok) => NON_ERROR_TOKENS.has(tok))) return false
   return tokens.some((tok) => LOWER_IS_BETTER_TOKENS.has(tok))
 }
 
