@@ -483,7 +483,13 @@ export function ProjectWorkbenchPage() {
     evidence.synthetic
       ? []
       : resolvedReproductions
-          .filter((r) => r.current_lineage && r.independent_data === true && r.outcome === 'reproduced')
+          .filter(
+            (r) =>
+              r.current_lineage &&
+              r.evidence_class !== 'demo' &&
+              r.independent_data === true &&
+              r.outcome === 'reproduced',
+          )
           .map((r) => r.id),
   )
 

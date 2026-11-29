@@ -126,7 +126,7 @@ export function SettingsPage() {
           }
         >
           <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
               <span className="font-mono text-slate-600 dark:text-slate-300">
                 {llamaCheck?.endpoint ?? 'http://127.0.0.1:8080'}
               </span>
@@ -166,7 +166,7 @@ export function SettingsPage() {
         >
           <div className="flex flex-wrap gap-2">
             {(lab?.domains ?? []).map((d) => (
-              <Badge key={d} tone="info">
+              <Badge key={d} tone="info" className="max-w-full whitespace-normal break-words">
                 {domainName(d, lang)} · <span className="font-mono text-[10px] opacity-80">{d}</span>
               </Badge>
             ))}

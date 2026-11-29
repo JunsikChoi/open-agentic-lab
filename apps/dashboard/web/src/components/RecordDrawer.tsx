@@ -146,7 +146,7 @@ export function RecordDrawer({
           )}
 
           {/* Validation outcome */}
-          {payload.outcome && payload.outcome !== 'not_evaluated' && (
+          {record.kind === 'gate_decision' && payload.outcome && payload.outcome !== 'not_evaluated' && (
             <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/60 px-4 py-3 dark:border-emerald-900 dark:bg-emerald-950/30">
               <span className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
                 {t(lang, '검증 과학적 결과', 'Validation Outcome')}
