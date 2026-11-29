@@ -1,6 +1,6 @@
 # Research Opportunity Discovery — design proposal
 
-**Offline candidate triage and optional bounded metadata lookup are available.** The installed catalogue loads five candidate briefs from
+**Offline candidate triage, optional bounded metadata lookup, operator-registered domains, live arXiv snapshots and grounded model synthesis are available.** The installed catalogue loads five candidate briefs from
 [`examples/opportunities.json`](../examples/opportunities.json), validated against an
 explicit list of released content hashes. The seed metadata was catalogued on
 2026-11-28. The date records the original snapshot and does not indicate current
@@ -44,6 +44,20 @@ version pinning, public/private separation and static output.
 
 An explicit CLI refresh can check a fixed public query in Crossref; the private cache records citation snapshots and freshness. See [the lookup contract](METADATA_LOOKUP.md) and [ADR 0002](decisions/0002-bounded-metadata.md). An online lookup does not modify a candidate brief.
 
+## Custom domains, live arXiv papers and grounded synthesis (S3)
+
+**Implemented in the local API and CLI.** The design and its boundaries are recorded in [ADR 0005](decisions/0005-domains-discovery-providers.md). The UI contract for the dashboard slice is maintained alongside the slice plan.
+
+**Domains.** `packages.research_core.domains` returns the five built-in domains, operator-registered custom domains and three curated presets (`world_models` "World Models & JEPA / AI 월드 모델 (JEPA)", `materials_science` and `computational_neuroscience`). Presets are suggestions. Nothing is registered until the operator calls `domains.register(store, fields, actor=..., rationale=..., safety_attestation=True, request_id=...)`. The same happens through `POST /api/v1/domains` or `python -m apps.cli domain-register --preset world_models --attest-benign --actor ... --reason ... --request-id ...`. A slug matches `[a-z][a-z0-9_]{1,47}`. `label_ko` is optional and defaults to the English label. `arxiv_categories` holds up to eight codes such as `cs.LG`. A registered domain is accepted everywhere a built-in one is: projects, role suggestions, Crossref lookup (using its `default_query`), arXiv search and synthesis. The bundled public catalogue has no briefs for custom domains, so its discovery list is empty. The safety guard refuses definitions, queries, focus text and model proposals that target biological engineering or pathogens, offensive cyber activity, weapons, explosives, CBRN materials or unsafe physical experiments. It matches specific phrases so ordinary research vocabulary passes.
+
+**Live arXiv retrieval.** `ArxivLookup(store).search(domain, query=None, max_results=10, categories=None, sort="relevance")` performs one bounded HTTPS GET to `export.arxiv.org/api/query`. An omitted query uses the domain's default query. Omitted categories use the domain's categories, and `categories=[]` searches all of arXiv. Free text becomes arXiv syntax: upper-case `AND`, `OR` and `ANDNOT` are operators, adjacent words are joined by AND, and quoted text is a phrase. For example, `JEPA OR world model predictive architecture LeCun` becomes `all:JEPA OR (all:world AND all:model AND ...)`. **The query is sent to arXiv; do not type private study text into it.** Every attempt, including failures, is an immutable snapshot in the private `arxiv-v1.sqlite3`. A snapshot records its ID, domain, query, translated `search_query`, categories, fetch time, response SHA-256, a digest of the normalized paper list (`sha256`), paper count, total results and error code. A 10-second cooldown, longer after a rate limit, separates live fetches. `snapshots()` and `snapshot(id)` read the cache only. Each paper has `arxiv_id`, `version`, `title`, `authors`, `published`, `updated`, `summary`, `categories`, `url` and `pdf_url`. Paper text is unverified metadata and untrusted reference text.
+
+**Synthesis.** `synthesis.synthesize(store, domain=..., snapshot_id=..., arxiv_ids=None, focus=None, provider="mock" | "llama.cpp" | "openai_compat", model=None, actor=..., request_id=...)` sends the selected cached papers, as untrusted reference text, to the chosen provider. It accepts only strictly valid JSON with 1–5 proposals. Each proposal has title, question, summary, known gap, validation, uncertainty, `cited_arxiv_ids` and `suggested_criteria` (five 0–5 scores). Every cited ID must be one of the papers sent; others are stripped into `ungrounded_citations`. A proposal without a verified citation is rejected. The server recomputes `score = 4 × sum(criteria)`. The run is reserved before dispatch and completed afterwards, and both success and failure are kept. An exact `request_id` replay returns the stored result without calling the provider again. Stored candidates (`synth-<12 hex>`) carry `evidence_class: "model_suggestion"`, `origin_kind: "llm_synthesized_candidate"`, the snapshot ID and digest, the provider and model, and the cited `source_papers` copied from the snapshot. The `mock` provider is deterministic and calls no model; it exists for offline walkthroughs.
+
+**Triage and acceptance.** `synthesis.triage(...)` defers or declines a proposal and `synthesis.accept(...)` opens a project. Both need the exact stored digest and the current triage revision. Acceptance needs the same four written checks as a catalogue brief: `source`, `novelty`, `data_rights` and `validation`. The proposal is re-read in the write transaction, and a modified copy is refused. The project starts at G1 in draft with `origin.kind == "synthesized_candidate"` and the full model-suggestion provenance. A proposal is never evidence: claims cannot cite it, and every gate still needs a reviewed artifact.
+
+Check offline with `python3 -m unittest tests.test_domains tests.test_arxiv_synthesis tests.test_eval_harness`. Run the safeguard suite itself with `python -m apps.cli eval-harness` or `POST /api/v1/evaluation/run`.
+
 ## Goal
 
 Help the lab operator identify small, empirically falsifiable research questions
@@ -53,7 +67,7 @@ claims that no one has solved an entire field.
 
 Initial scope is observational astronomy, civilian hydrology, environmental
 temperature research, and civilian building-energy and solar-PV measurement
-research. The pilot uses curated public scholarly and dataset metadata. It is not
+research. Operators can add reviewed benign empirical domains (see above). The pilot uses curated public scholarly and dataset metadata. It is not
 a general-purpose autonomous literature crawler or unrestricted research system.
 Any new domain and its data sources require explicit human scope review before
 being added. No discovery or publication action runs autonomously.

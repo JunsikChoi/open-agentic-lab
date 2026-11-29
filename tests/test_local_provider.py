@@ -180,7 +180,8 @@ class LocalJournalTests(unittest.TestCase):
         with self.assertRaises(LabError):
             self.run_model(4, "new-id")
         suggest(self.store, self.pid, 4, "explicit-fallback", self.actor, "methodologist", retry_of=failure["id"])
-        with self.assertRaisesRegex(LabError, "budget"):
+        # Both attempts are charged against the per-role budget (set to two here; the default is larger).
+        with patch("packages.providers.MAX_ROLE_CALLS", 2), self.assertRaisesRegex(LabError, "budget"):
             self.run_model(5, "over-budget")
 
     def test_missing_cross_project_reservation_cannot_append_receipt(self):

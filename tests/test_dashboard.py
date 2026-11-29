@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from apps.api.server import LabHandler
+from packages.discovery import arxiv
+from packages.evaluation.harness import atom_feed
 from packages.providers import suggest
 from packages.research_core import workflow
 from packages.research_core.store import Store
@@ -454,3 +456,114 @@ class DashboardTests(unittest.TestCase):
         response = conn.getresponse()
         self.assertEqual(response.status, 200)
         self.assertEqual(json.load(response)["mode"], "local")
+
+
+    # ---- S3: domains, arXiv papers, synthesis, provider settings and evaluation ----------------
+
+    WORLD_MODELS = {"id": "world_models", "label_en": "World Models & JEPA", "label_ko": "AI 월드 모델 (JEPA)",
+                    "description": "Latent predictive architectures on public benchmarks.",
+                    "default_query": "JEPA OR world model predictive architecture LeCun",
+                    "arxiv_categories": ["cs.AI", "cs.LG", "cs.CV"]}
+
+    def register_world_models(self):
+        body = {**self.WORLD_MODELS, "actor": "operator", "rationale": "Reviewed benign ML scope.",
+                "safety_attestation": True, "request_id": "domain-world-models"}
+        return self.post("/api/v1/domains", body)
+
+    def test_domain_registry_endpoints(self):
+        status, _, raw = self.request("/api/v1/domains")
+        registry = json.loads(raw)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(registry["builtin"]), 5)
+        self.assertEqual(registry["custom"], [])
+        self.assertIn("world_models", [item["id"] for item in registry["presets"]])
+
+        self.assertEqual(self.post("/api/v1/domains", {**self.WORLD_MODELS, "actor": "o", "rationale": "r",
+                                                       "safety_attestation": True}, token=None)[0], 403)
+        missing = self.post("/api/v1/domains", {**self.WORLD_MODELS, "actor": "o", "rationale": "r"})
+        self.assertEqual(missing[0], 422)
+        hazardous = self.post("/api/v1/domains", {**self.WORLD_MODELS, "id": "pathogen_design", "actor": "o",
+                                                  "rationale": "r", "safety_attestation": True})
+        self.assertEqual(hazardous[0], 422)
+        self.assertIn("out of scope", hazardous[2])
+
+        status, _, raw = self.register_world_models()
+        created = json.loads(raw)
+        self.assertEqual((status, created["id"], created["revision"], created["kind"]), (201, "world_models", 1, "custom"))
+        self.assertEqual(self.register_world_models()[0], 201)
+        lab = json.loads(self.request("/api/v1/lab")[2])
+        self.assertIn("world_models", lab["domains"])
+        self.assertEqual(lab["domain_registry"]["custom"][0]["id"], "world_models")
+        self.assertEqual(json.loads(self.request("/api/v1/discovery?domain=world_models")[2])["items"], [])
+        self.assertEqual(json.loads(self.request("/api/v1/discovery?domain=world_models&enriched=1")[2])["items"], [])
+        self.assertEqual(json.loads(self.request("/api/v1/metadata/world_models")[2])["status"], "empty")
+        project = self.post("/api/v1/projects", {"title": "JEPA", "domain": "world_models", "actor": "o",
+                                                 "question": "Does it transfer?", "request_id": "p"})
+        self.assertEqual(project[0], 201)
+
+    def test_paper_search_synthesis_triage_and_accept_endpoints(self):
+        self.register_world_models()
+        self.assertEqual(json.loads(self.request("/api/v1/papers")[2]), {"items": []})
+        self.assertEqual(self.request("/api/v1/papers?domain=unknown_domain")[0], 400)
+        with patch.object(arxiv, "https_transport", return_value=atom_feed()) as transport:
+            status, _, raw = self.post("/api/v1/papers/search", {"domain": "world_models",
+                                                                 "query": "JEPA world model", "max_results": 5})
+            self.assertEqual(status, 200)
+            snapshot = json.loads(raw)
+            self.assertEqual(self.post("/api/v1/papers/search", {"domain": "world_models"})[0], 409)
+        transport.assert_called_once()
+        self.assertEqual((snapshot["paper_count"], snapshot["query"]), (3, "JEPA world model"))
+        self.assertEqual(self.post("/api/v1/papers/search", {"domain": "world_models", "max_results": "5"})[0], 400)
+        listed = json.loads(self.request("/api/v1/papers?domain=world_models&limit=5")[2])["items"]
+        self.assertEqual([item["snapshot_id"] for item in listed], [snapshot["snapshot_id"]])
+        one = json.loads(self.request(f"/api/v1/papers/{snapshot['snapshot_id']}")[2])
+        self.assertEqual(one["papers"], snapshot["papers"])
+        self.assertEqual(self.request("/api/v1/papers/arxiv-0000000000000000")[0], 404)
+
+        body = {"domain": "world_models", "snapshot_id": snapshot["snapshot_id"], "actor": "operator",
+                "arxiv_ids": ["2401.00002", "2401.00003"], "focus": "Compare latent objectives", "request_id": "s1"}
+        status, _, raw = self.post("/api/v1/discovery/synthesize", body)
+        run = json.loads(raw)
+        self.assertEqual((status, run["status"], run["provider"]), (200, "succeeded", "mock"))
+        self.assertEqual(self.post("/api/v1/discovery/synthesize", {**body, "focus": "Other"})[0], 409)
+        self.assertEqual(self.post("/api/v1/discovery/synthesize", {**body, "request_id": "s2",
+                                                                    "arxiv_ids": ["2401.99999"]})[0], 422)
+        listing = json.loads(self.request("/api/v1/discovery/synthesized?domain=world_models")[2])
+        self.assertEqual(len(listing["items"]), len(run["proposals"]))
+        self.assertEqual(listing["runs"][0]["request_id"], "s1")
+        candidate = listing["items"][0]
+        self.assertEqual(json.loads(self.request(f"/api/v1/discovery/synthesized/{candidate['id']}")[2])["id"],
+                         candidate["id"])
+
+        triage = self.post(f"/api/v1/discovery/synthesized/{candidate['id']}/triage",
+                           {"actor": "o", "reason": "Read first", "decision": "deferred",
+                            "sha256": candidate["sha256"], "triage_revision": 0})
+        self.assertEqual(triage[0], 200)
+        checks = dict.fromkeys(("source", "novelty", "data_rights", "validation"), "Checked.")
+        accept = {"actor": "o", "reason": "Verified", "sha256": candidate["sha256"], "triage_revision": 0,
+                  "checks": checks}
+        self.assertEqual(self.post(f"/api/v1/discovery/synthesized/{candidate['id']}/accept", accept)[0], 409)
+        status, _, raw = self.post(f"/api/v1/discovery/synthesized/{candidate['id']}/accept",
+                                   {**accept, "triage_revision": 1})
+        project = json.loads(raw)
+        self.assertEqual((status, project["origin"]["kind"], project["stage"]), (201, "synthesized_candidate", "literature"))
+
+    def test_provider_settings_and_evaluation_endpoints(self):
+        config = json.loads(self.request("/api/v1/settings/provider")[2])
+        self.assertEqual((config["max_project_calls"], config["api_key_present"]), (12, False))
+        self.assertEqual(self.post("/api/v1/settings/provider", {"actor": "o", "api_key": "sk-secret"})[0], 400)
+        self.assertEqual(self.post("/api/v1/settings/provider", {"actor": "o", "endpoint_url": "http://evil.example:80"})[0], 422)
+        self.assertEqual(self.post("/api/v1/settings/provider", {"actor": "o", "max_project_calls": 1000})[0], 422)
+        status, _, raw = self.post("/api/v1/settings/provider", {
+            "actor": "o", "endpoint_url": "http://localhost:11434", "default_model": "llama3.2",
+            "max_project_calls": 40, "api_key_env": "OAL_PROVIDER_API_KEY", "expected_revision": 0})
+        saved = json.loads(raw)
+        self.assertEqual((status, saved["revision"], saved["endpoint_url"], saved["max_project_calls"]),
+                         (200, 1, "http://localhost:11434", 40))
+        self.assertEqual(self.post("/api/v1/settings/provider", {"actor": "o", "max_role_calls": 9,
+                                                                 "expected_revision": 0})[0], 409)
+        self.assertEqual(json.loads(self.request("/api/v1/lab")[2])["quotas"]["max_project_calls"], 40)
+        status, _, raw = self.post("/api/v1/evaluation/run", {})
+        report = json.loads(raw)
+        self.assertEqual((status, report["all_passed"], report["passed"]), (200, True, report["total"]))
+        self.assertEqual(self.post("/api/v1/evaluation/run", {}, token=None)[0], 403)

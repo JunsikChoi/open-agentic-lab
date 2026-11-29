@@ -188,3 +188,58 @@ class StoreTests(unittest.TestCase):
         with self.assertRaisesRegex(LabError, "digest mismatch"):
             self.store.mutate(first["id"], 1, "note", "note", {}, self.add_note)
         self.assertEqual(self.store.project(first["id"]), first)
+
+    def test_v2_lab_migrates_to_v3_preserving_projects(self):
+        first = self.store.create_project(**self.inputs)
+        with sqlite3.connect(self.store.db_path) as conn:
+            for table in db._V3_TABLES:
+                conn.execute(f"DROP TABLE {table}")
+            conn.execute("PRAGMA user_version = 2")
+        reopened = Store(self.directory)
+        self.assertEqual(reopened.project(first["id"]), first)
+        with sqlite3.connect(self.store.db_path) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 3)
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertTrue(set(db._V3_TABLES) <= tables)
+        self.assertEqual(reopened.custom_domains(), [])
+        self.assertEqual(reopened.settings()["revision"], 0)
+
+    def test_v3_tables_are_append_only(self):
+        self.store.save_settings({"max_role_calls": 3}, actor="researcher", request_id="settings")
+        self.store.register_domain({"id": "materials_science", "label_en": "M"}, request_id="domain")
+        with sqlite3.connect(self.store.db_path) as conn:
+            # Row triggers need rows; synthesis tables are exercised in tests.test_arxiv_synthesis.
+            for table in ("custom_domains", "lab_settings"):
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                    conn.execute(f"DELETE FROM {table}")
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                    conn.execute(f"UPDATE {table} SET created_at = 'changed'")
+        with self.assertRaises(LabError):
+            self.store.register_domain({"id": "hydrology"}, request_id="builtin")
+        with self.assertRaises(LabError):
+            self.store.create_project(**{**self.inputs, "request_id": "forged"},
+                                      origin={"kind": "synthesized_candidate"})
+        self.assertEqual(self.store.create_project(**{**self.inputs, "domain": "materials_science"})["domain"],
+                         "materials_science")
+        with sqlite3.connect(self.store.db_path) as conn:
+            conn.execute("DROP TRIGGER forbid_lab_settings_UPDATE")
+            conn.execute("UPDATE lab_settings SET document = '{}'")
+        with self.assertRaisesRegex(LabError, "digest mismatch"):
+            self.store.settings()
+
+    def test_v3_migration_is_atomic_and_retryable(self):
+        first = self.store.create_project(**self.inputs)
+        with sqlite3.connect(self.store.db_path) as conn:
+            for table in db._V3_TABLES:
+                conn.execute(f"DROP TABLE {table}")
+            conn.execute("PRAGMA user_version = 2")
+        with patch.object(db, "_SCHEMA_V3", db._SCHEMA_V3 + ("INVALID MIGRATION",)):
+            with self.assertRaises(sqlite3.OperationalError):
+                Store(self.directory)
+        with sqlite3.connect(self.store.db_path) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertFalse(set(db._V3_TABLES) & tables)
+        reopened = Store(self.directory)
+        self.assertEqual(reopened.project(first["id"]), first)
+        self.assertEqual(reopened.allowed_domains(), db.DOMAINS)

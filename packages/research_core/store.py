@@ -21,11 +21,13 @@ DOMAINS = (
     "observational_astronomy", "hydrology", "climate_science",
     "environmental_monitoring", "energy_data",
 )
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _APPLICATION_ID = 0x4F414C  # OAL
 _MAX_JSON_BYTES = 1_048_576
 _STAGES = ("literature", "hypothesis", "data", "analysis", "validation", "manuscript", "review", "ready")
 _STATUSES = ("draft", "review_pending", "changes_requested", "paused", "rejected", "approved")
+# Project origins that only a trusted discovery acceptance command may create.
+REVIEWED_ORIGINS = ("offline_candidate", "synthesized_candidate")
 Document = dict[str, Any]
 Apply = Callable[[Document, list[Document]], tuple[Document, list[Document]]]
 
@@ -109,6 +111,62 @@ _SCHEMA = (
 )
 
 
+# Schema v3: operator registry, model-synthesized proposals and local settings. Each table is
+# append-only; a later revision supersedes an earlier one without rewriting it.
+_SCHEMA_V3 = (
+    """CREATE TABLE custom_domains (
+        id TEXT NOT NULL, revision INTEGER NOT NULL, request_id TEXT NOT NULL UNIQUE,
+        fingerprint TEXT NOT NULL, document TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (id, revision)
+    )""",
+    """CREATE TABLE synthesis_runs (
+        sequence INTEGER PRIMARY KEY, request_id TEXT NOT NULL,
+        phase TEXT NOT NULL CHECK (phase IN ('reserved', 'finished')),
+        fingerprint TEXT NOT NULL, document TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE (request_id, phase)
+    )""",
+    """CREATE TABLE synthesized_candidates (
+        id TEXT PRIMARY KEY, domain TEXT NOT NULL, snapshot_id TEXT NOT NULL, request_id TEXT NOT NULL,
+        document TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX synthesized_by_domain ON synthesized_candidates(domain, created_at)",
+    """CREATE TABLE lab_settings (
+        revision INTEGER PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL,
+        document TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL
+    )""",
+)
+_V3_TABLES = ("custom_domains", "synthesis_runs", "synthesized_candidates", "lab_settings")
+
+
+def _forbid_changes(conn: sqlite3.Connection, table: str) -> None:
+    for action in ("UPDATE", "DELETE"):
+        conn.execute(
+            f"CREATE TRIGGER IF NOT EXISTS forbid_{table}_{action} BEFORE {action} ON {table} "
+            "BEGIN SELECT RAISE(ABORT, 'immutable lab record'); END"
+        )
+
+
+def _migrate_v3(conn: sqlite3.Connection) -> None:
+    # Tolerate a re-run over objects this exact DDL already created (e.g. a restored partial upgrade).
+    for statement in _SCHEMA_V3:
+        conn.execute(statement.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
+                     .replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1))
+    for table in _V3_TABLES:
+        _forbid_changes(conn, table)
+
+
+def _stored(row: sqlite3.Row, label: str) -> Document:
+    if _digest(row["document"]) != row["sha256"]:
+        raise LabError(f"{label} digest mismatch")
+    try:
+        document = json.loads(row["document"])
+    except (ValueError, RecursionError) as exc:
+        raise LabError(f"invalid stored {label}") from exc
+    if not isinstance(document, dict):
+        raise LabError(f"invalid stored {label}")
+    return document
+
+
 class Store:
     """Open a private lab, creating or migrating its database atomically."""
 
@@ -138,11 +196,7 @@ class Store:
                 for statement in _SCHEMA:
                     conn.execute(statement)
                 for table in ("snapshots", "records", "requests"):
-                    for action in ("UPDATE", "DELETE"):
-                        conn.execute(
-                            f"CREATE TRIGGER forbid_{table}_{action} BEFORE {action} ON {table} "
-                            "BEGIN SELECT RAISE(ABORT, 'immutable lab record'); END"
-                        )
+                    _forbid_changes(conn, table)
                 conn.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
                 conn.execute("PRAGMA user_version = 1")
                 version = 1
@@ -151,6 +205,10 @@ class Store:
             if version == 1:
                 candidate_journal.migrate_v2(conn)
                 conn.execute("PRAGMA user_version = 2")
+                version = 2
+            if version == 2:
+                _migrate_v3(conn)
+                conn.execute("PRAGMA user_version = 3")
 
     @contextmanager
     def _session(self, *, write: bool = False, initializing: bool = False) -> Iterator[sqlite3.Connection]:
@@ -286,7 +344,7 @@ class Store:
         _text(question, "question", 1000)
         _text(actor, "actor", 120)
         _text(request_id, "request ID", 128)
-        if domain not in DOMAINS:
+        if not isinstance(domain, str):
             raise LabError("unsupported research domain")
         if origin is not None:
             _object(origin)
@@ -296,7 +354,9 @@ class Store:
             replay = self._replay(conn, request_id, fingerprint)
             if replay is not None:
                 return replay
-            if origin is not None and origin.get("kind") == "offline_candidate":
+            if domain not in self._allowed_domains(conn):
+                raise LabError("unsupported research domain; register a reviewed custom domain first")
+            if origin is not None and origin.get("kind") in REVIEWED_ORIGINS:
                 raise LabError("open a reviewed candidate through the discovery acceptance command")
             return self._new_project(conn, inputs, request_id, fingerprint, datetime.now(UTC).isoformat())
 
@@ -329,8 +389,15 @@ class Store:
             return self._read_triage(prior)["candidate"] if prior else None
 
     def decide_candidate(self, *, candidate: Document, actor: str, rationale: str, request_id: str,
-                         decision: str, expected_triage_revision: int, checks: Document | None = None) -> Document:
-        """Persist a trusted discovery command and, for acceptance, create its project atomically."""
+                         decision: str, expected_triage_revision: int, checks: Document | None = None,
+                         origin_kind: str = "offline_candidate") -> Document:
+        """Persist a trusted discovery command and, for acceptance, create its project atomically.
+
+        A ``synthesized_candidate`` must match its immutable stored row exactly, checked in the same
+        write transaction, so a client cannot alter a model proposal before it is accepted.
+        """
+        if origin_kind not in REVIEWED_ORIGINS:
+            raise LabError("unknown candidate origin")
         _object(candidate)
         candidate_id = _text(candidate.get("id"), "candidate ID", 128)
         _text(actor, "actor", 120)
@@ -340,7 +407,7 @@ class Store:
             raise LabError("expected triage revision must be a nonnegative integer")
         if decision not in ("accepted", "deferred", "declined"):
             raise LabError("unknown candidate decision")
-        if candidate.get("domain") not in DOMAINS:
+        if not isinstance(candidate.get("domain"), str):
             raise LabError("unsupported research domain")
         if decision == "accepted":
             _text(candidate.get("title"), "title", 200)
@@ -358,13 +425,19 @@ class Store:
                 return self._project(conn, entry["project_id"], 1) if entry["project_id"] else entry
             if conn.execute("SELECT 1 FROM requests WHERE request_id=?", (request_id,)).fetchone():
                 raise Conflict("request ID was already used for a project command")
+            if candidate["domain"] not in self._allowed_domains(conn):
+                raise LabError("unsupported research domain")
+            if origin_kind == "synthesized_candidate":
+                stored = self._synthesized(conn, candidate_id)
+                if stored != candidate:
+                    raise Conflict("synthesized candidate differs from its stored revision")
             revision = candidate_journal.current_revision(conn, candidate_id)
             if revision != expected_triage_revision:
                 raise Conflict(f"stale candidate decision; current triage revision is {revision}")
             now = datetime.now(UTC).isoformat()
             project = None
             if decision == "accepted":
-                origin = {"kind": "offline_candidate", "candidate": candidate, "decision": "accepted_for_local_study",
+                origin = {"kind": origin_kind, "candidate": candidate, "decision": "accepted_for_local_study",
                           "reviewer": actor, "rationale": rationale, "checks": checks}
                 inputs = {"title": candidate["title"], "domain": candidate["domain"], "question": candidate["question"],
                           "origin": origin, "actor": actor}
@@ -409,3 +482,170 @@ class Store:
             project.update(updates, updated_at=datetime.now(UTC).isoformat(), revision=expected_revision + 1)
             self._save(conn, project, entries, request_id, fingerprint)
             return project
+
+    # ---- Operator-reviewed research domains (schema v3) -------------------------------------
+
+    @staticmethod
+    def _allowed_domains(conn: sqlite3.Connection) -> tuple[str, ...]:
+        rows = conn.execute("SELECT DISTINCT id FROM custom_domains ORDER BY id")
+        return DOMAINS + tuple(row["id"] for row in rows if row["id"] not in DOMAINS)
+
+    def allowed_domains(self) -> tuple[str, ...]:
+        """Built-in domains followed by every operator-registered domain. Registrations are permanent."""
+        with self._session() as conn:
+            return self._allowed_domains(conn)
+
+    def custom_domains(self) -> list[Document]:
+        """Latest revision of each registered domain, verified against its digest."""
+        with self._session() as conn:
+            rows = conn.execute("""
+                SELECT c.* FROM custom_domains c JOIN
+                (SELECT id, MAX(revision) AS revision FROM custom_domains GROUP BY id) latest USING (id, revision)
+                ORDER BY c.id
+            """)
+            return [{**_stored(row, "custom domain"), "revision": row["revision"], "sha256": row["sha256"],
+                     "request_id": row["request_id"], "created_at": row["created_at"]} for row in rows]
+
+    def register_domain(self, document: Document, *, request_id: str, expected_revision: int = 0) -> Document:
+        """Append a validated domain revision. Callers validate scope with ``domains.validate_domain``."""
+        _text(request_id, "request ID", 128)
+        identifier = _text(document.get("id") if isinstance(document, dict) else None, "domain ID", 48)
+        if identifier in DOMAINS:
+            raise LabError("built-in domains cannot be redefined")
+        if type(expected_revision) is not int or not 0 <= expected_revision < 2**63 - 1:
+            raise LabError("expected domain revision must be a nonnegative integer")
+        encoded = _object(document)
+        fingerprint = _digest(_object({"operation": "register_domain", "document": document,
+                                       "expected_revision": expected_revision}))
+        with self._session(write=True) as conn:
+            prior = conn.execute("SELECT * FROM custom_domains WHERE request_id=?", (request_id,)).fetchone()
+            if prior is not None:
+                if prior["fingerprint"] != fingerprint:
+                    raise Conflict("request ID was already used for different input")
+                return {**_stored(prior, "custom domain"), "revision": prior["revision"],
+                        "sha256": prior["sha256"], "request_id": request_id, "created_at": prior["created_at"]}
+            current = conn.execute("SELECT COALESCE(MAX(revision), 0) FROM custom_domains WHERE id=?",
+                                   (identifier,)).fetchone()[0]
+            if current != expected_revision:
+                raise Conflict(f"domain {identifier!r} is at revision {current}; review the current revision")
+            now = datetime.now(UTC).isoformat()
+            conn.execute("INSERT INTO custom_domains VALUES (?,?,?,?,?,?,?)",
+                         (identifier, current + 1, request_id, fingerprint, encoded, _digest(encoded), now))
+            return {**document, "revision": current + 1, "sha256": _digest(encoded), "request_id": request_id,
+                    "created_at": now}
+
+    # ---- Local operator settings ------------------------------------------------------------
+
+    def settings(self) -> Document:
+        """Latest explicit settings (empty before the first save) and their revision."""
+        with self._session() as conn:
+            row = conn.execute("SELECT * FROM lab_settings ORDER BY revision DESC LIMIT 1").fetchone()
+            if row is None:
+                return {"revision": 0, "values": {}, "updated_at": None, "actor": None}
+            stored = _stored(row, "settings")
+            return {"revision": row["revision"], "values": stored["values"], "updated_at": row["created_at"],
+                    "actor": stored["actor"]}
+
+    def save_settings(self, values: Document, *, actor: str, request_id: str,
+                      expected_revision: int | None = None) -> Document:
+        """Append a settings revision. Values are validated by their owning package; secrets never belong here."""
+        _text(actor, "actor", 120)
+        _text(request_id, "request ID", 128)
+        if expected_revision is not None and (type(expected_revision) is not int or expected_revision < 0):
+            raise LabError("expected settings revision must be a nonnegative integer")
+        document = {"values": values, "actor": actor}
+        encoded = _object(document)
+        fingerprint = _digest(_object({"operation": "save_settings", "document": document,
+                                       "expected_revision": expected_revision}))
+        with self._session(write=True) as conn:
+            prior = conn.execute("SELECT * FROM lab_settings WHERE request_id=?", (request_id,)).fetchone()
+            if prior is None:
+                current = conn.execute("SELECT COALESCE(MAX(revision), 0) FROM lab_settings").fetchone()[0]
+                if expected_revision is not None and current != expected_revision:
+                    raise Conflict(f"settings are at revision {current}; reload before saving")
+                conn.execute("INSERT INTO lab_settings VALUES (?,?,?,?,?,?)",
+                             (current + 1, request_id, fingerprint, encoded, _digest(encoded),
+                              datetime.now(UTC).isoformat()))
+            elif prior["fingerprint"] != fingerprint:
+                raise Conflict("request ID was already used for different input")
+        return self.settings()
+
+    # ---- Model-synthesized discovery proposals ----------------------------------------------
+
+    @staticmethod
+    def _synthesis_rows(conn: sqlite3.Connection, request_id: str) -> dict[str, sqlite3.Row]:
+        rows = conn.execute("SELECT * FROM synthesis_runs WHERE request_id=?", (request_id,))
+        return {row["phase"]: row for row in rows}
+
+    def reserve_synthesis(self, request_id: str, fingerprint: str, document: Document) -> Document | None:
+        """Reserve a synthesis before dispatch. Return an existing run for an exact retry, else None."""
+        _text(request_id, "request ID", 128)
+        encoded = _object(document)
+        with self._session(write=True) as conn:
+            rows = self._synthesis_rows(conn, request_id)
+            if rows:
+                if rows["reserved"]["fingerprint"] != fingerprint:
+                    raise Conflict("request ID was already used for different input")
+                if "finished" in rows:
+                    return _stored(rows["finished"], "synthesis run")
+                reservation = _stored(rows["reserved"], "synthesis reservation")
+                expires = reservation.get("expires_at")
+                if isinstance(expires, str) and datetime.now(UTC) < datetime.fromisoformat(expires):
+                    raise Conflict("this synthesis request is still running")
+                return {**reservation, "status": "failed", "error_code": "reservation_expired",
+                        "proposals": [], "rejected": []}
+            conn.execute(
+                "INSERT INTO synthesis_runs (request_id, phase, fingerprint, document, sha256, created_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (request_id, "reserved", fingerprint, encoded, _digest(encoded), datetime.now(UTC).isoformat()))
+            return None
+
+    def finish_synthesis(self, request_id: str, run: Document, candidates: list[Document]) -> Document:
+        """Append the terminal receipt and its verified proposals in one transaction."""
+        encoded = _object(run)
+        now = datetime.now(UTC).isoformat()
+        with self._session(write=True) as conn:
+            rows = self._synthesis_rows(conn, request_id)
+            if "reserved" not in rows:
+                raise Missing("unknown synthesis reservation")
+            if "finished" in rows:
+                return _stored(rows["finished"], "synthesis run")
+            for candidate in candidates:
+                candidate_encoded = _object(candidate)
+                conn.execute("INSERT INTO synthesized_candidates VALUES (?,?,?,?,?,?,?)",
+                             (candidate["id"], candidate["domain"], candidate["snapshot_id"], request_id,
+                              candidate_encoded, _digest(candidate_encoded), now))
+            conn.execute(
+                "INSERT INTO synthesis_runs (request_id, phase, fingerprint, document, sha256, created_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (request_id, "finished", rows["reserved"]["fingerprint"], encoded, _digest(encoded), now))
+            return run
+
+    def synthesis_runs(self, limit: int = 50) -> list[Document]:
+        """Terminal synthesis receipts, newest first, including failures."""
+        with self._session() as conn:
+            rows = conn.execute("SELECT * FROM synthesis_runs WHERE phase='finished' ORDER BY sequence DESC LIMIT ?",
+                                (limit,))
+            return [_stored(row, "synthesis run") for row in rows]
+
+    @staticmethod
+    def _synthesized(conn: sqlite3.Connection, candidate_id: str) -> Document:
+        row = conn.execute("SELECT * FROM synthesized_candidates WHERE id=?", (candidate_id,)).fetchone()
+        if row is None:
+            raise Missing("unknown synthesized candidate")
+        return _stored(row, "synthesized candidate")
+
+    def synthesized_candidate(self, candidate_id: str) -> Document:
+        _text(candidate_id, "candidate ID", 128)
+        with self._session() as conn:
+            return self._synthesized(conn, candidate_id)
+
+    def synthesized_candidates(self, domain: str | None = None) -> list[Document]:
+        """Stored proposals, newest first, each verified against its digest."""
+        with self._session() as conn:
+            if domain is None:
+                rows = conn.execute("SELECT * FROM synthesized_candidates ORDER BY created_at DESC, id")
+            else:
+                rows = conn.execute("SELECT * FROM synthesized_candidates WHERE domain=? ORDER BY created_at DESC, id",
+                                    (domain,))
+            return [_stored(row, "synthesized candidate") for row in rows]

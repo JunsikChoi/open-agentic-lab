@@ -11,7 +11,9 @@ from threading import Timer
 from packages.discovery import candidates
 from packages.research_core.store import LabError
 
-from .adapters import Role
+from .adapters import Completion, LocalInferenceError, Role
+
+__all__ = ["Completion", "LocalInferenceError", "LocalProvider", "build_request", "complete", "encode_request"]
 
 TIME_LIMIT = 30
 RESPONSE_BYTES = 24 * 1024
@@ -22,22 +24,12 @@ SYSTEM = ("You assist an empirical researcher. Offer one specific next check, wi
           'Respond with a JSON object containing only a short string field named "suggestion".')
 
 
-class LocalInferenceError(Exception):
-    """Safe local error code for the journal."""
-
-
-@dataclass(frozen=True)
-class Completion:
-    output: object
-    input_tokens: int | None
-    output_tokens: int | None
-    fingerprint: str | None
-
-
-def build_request(origin: object, model: str, role: Role) -> dict:
+def build_request(origin: object, model: str, role: Role, *, model_pattern: re.Pattern[str] = ALIAS) -> dict:
     """Build the outbound payload exclusively from framework-owned text."""
-    if not isinstance(model, str) or ALIAS.fullmatch(model) is None:
-        raise LabError("Use a local --alias containing up to 80 letters, digits, dots, hyphens or underscores.")
+    if not isinstance(model, str) or model_pattern.fullmatch(model) is None:
+        if model_pattern is ALIAS:
+            raise LabError("Use a local --alias containing up to 80 letters, digits, dots, hyphens or underscores.")
+        raise LabError("Use a model name of up to 128 letters, digits and . _ : / @ + - characters.")
     instruction = role.instruction
     if isinstance(origin, dict) and origin.get("kind") == "offline_candidate":
         claimed = origin.get("candidate")

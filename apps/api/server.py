@@ -14,10 +14,12 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from apps.cli.__main__ import save_bundle
-from packages.discovery import accept, candidates, triage
+from packages.discovery import accept, candidates, synthesis, triage
+from packages.discovery.arxiv import ArxivLookup
 from packages.discovery.metadata import MetadataLookup
-from packages.providers import suggest
-from packages.research_core import workflow
+from packages.evaluation import run_suite
+from packages.providers import settings, suggest
+from packages.research_core import domains, workflow
 from packages.research_core.store import DOMAINS, Conflict, LabError, Missing, Store
 from packages.research_core.workbench import (
     activity_feed,
@@ -273,20 +275,60 @@ class LabHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/discovery":
             args = parameters(parsed.query, ("domain", "q", "limit", "cursor", "enriched"))
             domain = args.get("domain", "")
-            if domain and domain not in DOMAINS:
+            if domain and domain not in self.store.allowed_domains():
                 raise BadRequest("Unsupported domain filter.")
             query = args.get("q", "")
             if args.get("enriched") == "1":
                 items = enriched_candidates(self.store, query=query, domain=domain or None)
+            elif domain and domain not in DOMAINS:
+                items = []  # The bundled public catalogue has no briefs for a custom domain.
             else:
                 items = candidates(query=query, domain=domain or None)
             return self.json(list_page(items, args))
 
-        meta_match = re.fullmatch(r"/api/v1/metadata/([a-z_]+)", path)
+        if path == "/api/v1/domains":
+            parameters(parsed.query, ())
+            return self.json(domains.registry(self.store))
+
+        if path == "/api/v1/settings/provider":
+            parameters(parsed.query, ())
+            return self.json(settings.effective(self.store))
+
+        if path == "/api/v1/papers":
+            args = parameters(parsed.query, ("domain", "limit"))
+            domain = args.get("domain") or None
+            if domain is not None and domain not in self.store.allowed_domains():
+                raise BadRequest("Unsupported domain filter.")
+            limit = integer(args.get("limit", "20"), 1, 100)
+            return self.json({"items": ArxivLookup(self.store).snapshots(domain, limit=limit)})
+
+        paper_match = re.fullmatch(r"/api/v1/papers/(arxiv-[0-9a-f]{16})", path)
+        if paper_match:
+            parameters(parsed.query, ())
+            return self.json(ArxivLookup(self.store).snapshot(paper_match.group(1)))
+
+        if path == "/api/v1/discovery/synthesized":
+            args = parameters(parsed.query, ("domain",))
+            domain = args.get("domain") or None
+            if domain is not None and domain not in self.store.allowed_domains():
+                raise BadRequest("Unsupported domain filter.")
+            runs = [run for run in self.store.synthesis_runs(limit=50) if domain in (None, run.get("domain"))]
+            return self.json({"items": synthesis.candidates(self.store, domain), "runs": runs[:20]})
+
+        synth_match = re.fullmatch(r"/api/v1/discovery/synthesized/(synth-[0-9a-f]{12})", path)
+        if synth_match:
+            parameters(parsed.query, ())
+            found = next((item for item in synthesis.candidates(self.store) if item["id"] == synth_match.group(1)),
+                         None)
+            if found is None:
+                raise Missing("Unknown synthesized candidate")
+            return self.json(found)
+
+        meta_match = re.fullmatch(r"/api/v1/metadata/([a-z][a-z0-9_]{1,47})", path)
         if meta_match:
             parameters(parsed.query, ())
             domain = meta_match.group(1)
-            if domain not in DOMAINS:
+            if domain not in self.store.allowed_domains():
                 raise BadRequest("Unsupported domain.")
             return self.json(MetadataLookup(self.store).cached(domain))
 
@@ -357,6 +399,82 @@ class LabHandler(BaseHTTPRequestHandler):
                 raise BadRequest("Field 'request_id' must be a non-empty string.")
             return val.strip()
 
+        def opt_str(key: str) -> str | None:
+            val = body.get(key)
+            if val is None or (isinstance(val, str) and not val.strip()):
+                return None
+            if not isinstance(val, str):
+                raise BadRequest(f"Field '{key}' must be a string or null.")
+            return val.strip()
+
+        def opt_list(key: str) -> list | None:
+            val = body.get(key)
+            if val is not None and (not isinstance(val, list) or not all(isinstance(v, str) for v in val)):
+                raise BadRequest(f"Field '{key}' must be a list of strings or null.")
+            return val
+
+        if path == "/api/v1/domains":
+            fields = {key: body[key] for key in domains.DOMAIN_FIELDS if key in body}
+            revision = body.get("revision", 0)
+            if type(revision) is not int:
+                raise BadRequest("Field 'revision' must be an integer.")
+            registered = domains.register(
+                self.store, fields, actor=req_str("actor"), rationale=req_str("rationale"),
+                safety_attestation=body.get("safety_attestation"), request_id=req_id(), expected_revision=revision,
+            )
+            return self.json({**registered, "kind": "custom"}, status=201)
+
+        if path == "/api/v1/settings/provider":
+            if set(body) & {"api_key", "key", "token", "secret"}:
+                raise BadRequest("Never send an API key. Set api_key_env to the name of an environment variable.")
+            updates = {key: body[key] for key in settings.FIELDS if key in body}
+            expected = body.get("expected_revision")
+            if expected is not None and type(expected) is not int:
+                raise BadRequest("Field 'expected_revision' must be an integer or null.")
+            return self.json(settings.save(self.store, updates, actor=req_str("actor"), request_id=req_id(),
+                                           expected_revision=expected))
+
+        if path == "/api/v1/papers/search":
+            max_results = body.get("max_results", 10)
+            if type(max_results) is not int:
+                raise BadRequest("Field 'max_results' must be an integer.")
+            snapshot = ArxivLookup(self.store).search(
+                req_str("domain"), opt_str("query"), max_results=max_results, categories=opt_list("categories"),
+                sort=opt_str("sort") or "relevance",
+            )
+            return self.json(snapshot)
+
+        if path == "/api/v1/discovery/synthesize":
+            run = synthesis.synthesize(
+                self.store, domain=req_str("domain"), snapshot_id=req_str("snapshot_id"), actor=req_str("actor"),
+                request_id=req_id(), arxiv_ids=opt_list("arxiv_ids"), focus=opt_str("focus"),
+                provider=opt_str("provider"), model=opt_str("model"),
+            )
+            return self.json(run)
+
+        synth_match = re.fullmatch(r"/api/v1/discovery/synthesized/(synth-[0-9a-f]{12})/(triage|accept)", path)
+        if synth_match:
+            candidate_id, action = synth_match.groups()
+            if action == "triage":
+                result = synthesis.triage(
+                    self.store, candidate_id, req_str("actor"), req_str("reason"), req_id(),
+                    decision=req_str("decision"), expected_sha256=req_str("sha256"),
+                    expected_triage_revision=req_int("triage_revision"),
+                )
+                return self.json(result)
+            checks = body.get("checks")
+            if not isinstance(checks, dict):
+                raise BadRequest("Field 'checks' must be a JSON object.")
+            project = synthesis.accept(
+                self.store, candidate_id, req_str("actor"), req_str("reason"), req_id(),
+                expected_sha256=req_str("sha256"), checks=checks,
+                expected_triage_revision=req_int("triage_revision"),
+            )
+            return self.json(project, status=201)
+
+        if path == "/api/v1/evaluation/run":
+            return self.json(run_suite())
+
         if path == "/api/v1/projects":
             project = self.store.create_project(
                 title=req_str("title"),
@@ -397,10 +515,10 @@ class LabHandler(BaseHTTPRequestHandler):
             )
             return self.json(project, status=201)
 
-        meta_match = re.fullmatch(r"/api/v1/metadata/([a-z_]+)/refresh", path)
+        meta_match = re.fullmatch(r"/api/v1/metadata/([a-z][a-z0-9_]{1,47})/refresh", path)
         if meta_match:
             domain = meta_match.group(1)
-            if domain not in DOMAINS:
+            if domain not in self.store.allowed_domains():
                 raise BadRequest("Unsupported domain.")
             return self.json(MetadataLookup(self.store).refresh(domain))
 
@@ -505,6 +623,7 @@ class LabHandler(BaseHTTPRequestHandler):
                     role,
                     retry_of=retry_of,
                     local_model=local_model,
+                    provider=opt_str("provider"),
                 )
                 return self.json(project)
 
