@@ -1,6 +1,6 @@
 # Research protocol and evidence contract
 
-**Implementation status.** The local kernel persists versioned human artifacts and G1–G7 decisions, supports a fixed synthetic comparison, a [CAMELS-KR development pilot](CAMELS_KR_PILOT.md) and explicitly approved local synthetic walkthrough exports. The evidence maturity ladder, general empirical execution, independent replication and expert review below are design targets. See [the local foundation decision](decisions/0001-local-foundation.md).
+**Implementation status.** The local kernel persists versioned human artifacts and G1–G7 decisions. It supports a fixed synthetic comparison and a [CAMELS-KR development pilot](CAMELS_KR_PILOT.md), including a separately confirmed, single-use evaluation on the reserved gauge. It also supports claim-level evidence and counter-evidence, operator-recorded reproduction reports, and explicitly approved local exports of both synthetic walkthroughs and reviewed empirical studies. Evidence levels L0–L3 are derived from the journal (section 5). General empirical execution, external expert review (L4) and verified dissemination (L5) remain design targets. See [the local foundation decision](decisions/0001-local-foundation.md).
 
 ### Exercising the local protocol
 
@@ -11,12 +11,51 @@ Run `python3 -m unittest -v tests.test_workflow` from the checkout. This include
 | Literature | Record citation, exact location, source version and limitations. Human review establishes relevance. |
 | Hypothesis | Freeze the project question, falsifier, alternatives, baseline, metric, units, method ID/version, exclusions, evaluation and stopping rule. Choose illustrative, exploratory or confirmatory scope. |
 | Data | Record dataset ID, provider, source, access date, version, SHA-256, license, units, observation type, period, transformations, partition and quality limits. The current public-data shape accepts documented observations. A confirmatory manifest additionally requires a `split` object with a group `unit` and nonempty, duplicate-free, disjoint `development_ids` and `evaluation_ids` arrays. Each group label identifies a site, time block or other declared unit. A revised confirmatory protocol must choose fresh evaluation groups for the same dataset; prior accepted partitions remain in history. The operator checks actual observational independence and licensing. |
-| Analysis | The operator initiates the synthetic fixture or the CAMELS-KR exploratory comparison after G3. The latter requires the hydrology domain, an exact development member and a protocol bound to the installed method digest. Both paths preserve successful and unsuccessful computations with their input references. |
-| Validation | Record checks performed, independence and limitations. Acceptance can record supportive, contradictory, null or inconclusive outcomes. The synthetic route records these outcomes with illustrative scope. An outcome from the development pilot carries exploratory development scope. |
-| Manuscript | Record a draft, a designated claim, its basis stage, limitations and AI assistance. The kernel pins the named reviewed basis artifact and digest. General multi-claim manuscript coverage remains planned. |
-| Review | Record findings, independence, conflicts and limitations. A decision at G7 produces the `ready` stage. Export requires an additional approval of the current revision. |
+| Analysis | The operator initiates the synthetic fixture or the CAMELS-KR exploratory comparison after G3. The latter requires the hydrology domain, an exact development member and a protocol bound to the installed method digest. Both paths preserve successful and unsuccessful computations with their input references. After G4, a CAMELS-KR study may run one separately confirmed evaluation of the frozen development predictors on the reserved gauge (`camels-eval-reserved`). This creates a `reserved_evaluation` record and never modifies the G4 run. |
+| Validation | Record checks performed, independence and limitations. Acceptance can record supportive, contradictory, null or inconclusive outcomes. The synthetic route records these outcomes with illustrative scope. An outcome from the development pilot carries exploratory development scope. At any stage, `record-reproduction` appends an operator-supplied reproduction report for a succeeded run, whatever its outcome (see [Reproduction records](#reproduction-records)). |
+| Manuscript | Record a draft, a designated claim, its basis stage, limitations and AI assistance. The kernel pins the named reviewed basis artifact and digest. An optional `claims` list adds typed claims with evidence and counter-evidence record IDs (see [Claim traceability](#claim-traceability)). Manuscripts without `claims` remain valid. |
+| Review | Record findings, independence, conflicts and limitations. A decision at G7 produces the `ready` stage. Export requires an additional approval of the current revision. A synthetic study exports as `synthetic_software_walkthrough`. A reviewed empirical study exports as `empirical_local_bundle`, whatever its G5 outcome, including contradictory, null and inconclusive (see [Local export bundles](#local-export-bundles)). |
 
 Operator actions run in a single-user trusted CLI. Actor names identify the investigator's entries in the audit log. Reviewers cannot be independently authenticated by this local system. `accepted` moves to the next stage only after the required current artifact exists. `changes_requested` calls for a replacement artifact. A paused or rejected study can reopen at the same or an earlier stage with a reason. Reopening clears the active artifacts and decisions at and after that stage and keeps the old records readable. Changing the question reopens at literature. Each request ID identifies one exact mutation and its resulting revision.
+
+### Claim traceability
+
+A manuscript `claims` entry has exactly these fields: `id`, `text`, `claim_type` (`descriptive`, `predictive`, `causal`, `novelty` or `methodological`), `evidence_ids`, `counter_evidence_ids`, `status` (`supported`, `qualified`, `contradicted` or `insufficient`) and `limitations`. On submission the kernel checks the following rules. Each refusal names the claim and the rule.
+
+- Claim IDs are unique. A list holds 1–200 claims, and each claim cites at most 200 records per side.
+- Every cited ID resolves to a record in the same project. The kernel pins each one by ID and SHA-256 as `claim_refs` on the manuscript payload. The provenance graph draws these as `supports` and `contradicts` edges.
+- A claim may cite a literature, hypothesis, data, analysis or validation document, a succeeded run, a reproduction report or a succeeded reserved evaluation, including historical ones. It may not cite a model suggestion (a model's statement is not evidence), a gate decision (review metadata), a failed computation or another manuscript or review.
+- A `supported` or `qualified` claim lists at least one evidence ID. A `contradicted` claim lists at least one counter-evidence ID. An `insufficient` claim may list neither. A record may appear on both sides of a mixed, `qualified` claim.
+
+The workbench `claims` projection normalizes the active manuscript. A manuscript without `claims` yields one entry with `source: "legacy_claim"`, its basis artifact as evidence, and `claim_type` and `status` set to `null` because the author did not choose them. Each entry carries resolved `evidence_records` and `counter_evidence_records` summaries with their current standing.
+
+### Reproduction records
+
+`record-reproduction` (CLI) or `POST /api/v1/projects/{id}/reproductions` (API) appends an immutable `reproduction_report`. The report has exactly these fields:
+
+- `reproducer`;
+- `analysis_record_id`, a succeeded run in the same project;
+- `method_sha256` and `dataset_sha256`;
+- `independent_data`, true or false;
+- `outcome`: `reproduced`, `partially_reproduced`, `failed` or `contradictory`;
+- `metrics`, a map from names to finite numbers;
+- `notes`.
+
+Claiming independent data while supplying the original run's dataset digest is refused. The kernel records whether the method and dataset digests match the original, and keeps the original metrics alongside. Negative and contradictory reports are preserved and linked to the run as `contradicts`; the others link as `reproduces`. The framework cannot authenticate the reproducer. The report is an operator-recorded statement (`verification: "operator_recorded"`). A new verification record invalidates an existing export approval.
+
+### Local export bundles
+
+After G7, `approve-export` requires `--rights-checked` and approves the exact current revision for local export only. A synthetic walkthrough keeps its existing contents and verifier, which repeats the bundled fixture. A study whose accepted analysis is a non-demo run exports as `kind: "empirical_local_bundle"`, `scope: "local_export_only"`. Its contents include:
+
+- the seven reviewed artifacts and decisions;
+- the derived `evidence_class` and `evidence_level`;
+- the G5 `outcome` and `outcome_scope`;
+- the normalized `claims`, with any cited record not already bundled under `evidence_records`;
+- every reproduction report and reserved evaluation in the project, including failed and historical ones;
+- `external_review: "not_obtained"` and `publication: "not_published"`;
+- mandatory limitations from validation, manuscript, review and the analysis.
+
+`verify-export` recomputes every record digest, the G1–G7 chain and the approval digest. It re-derives the evidence level, outcome, claims and limitations from the bundled records and refuses any mismatch, so a bundle cannot carry an inflated label. It does not re-execute empirical data. Repeating the analysis requires the operator's verified source bytes for the recorded dataset SHA-256. The digests establish internal consistency, not authorship: anyone can recompute them, and the bundle carries no signature.
 
 A failed computation sets the project to `changes_requested` at analysis and records its reason. A retry with the original request ID returns the same outcome. A new explicit request can run again and points to the earlier attempt. The current local implementation holds a single writer transaction over each bounded computation to serialize duplicate attempts. Long-running or paid jobs will require a different leasing protocol.
 
@@ -131,6 +170,15 @@ Examples of appropriate empirical questions include a withheld-river validation 
 ## 5. Evidence levels and human decisions
 
 Evidence maturity is a display label, not a permission or a guarantee. It is determined from the reviewed record rather than by an assistant rating itself.
+
+**Implemented derivation.** The kernel derives the following levels from the journal; nothing else raises a level.
+
+- A study with an illustrative protocol or any demo input is always `DEMO`, even after a reproduction is logged.
+- L1 needs accepted literature and hypothesis decisions.
+- L2 needs an accepted empirical analysis run (`L2_development` for the CAMELS-KR development estimate).
+- L3 (`L3_reproduced`) needs a `reproduction_report` of the exact accepted run with `outcome: "reproduced"` and `independent_data: true`. If a failed or contradictory reproduction of the same run also exists, the label says so. Reopening the analysis invalidates the lineage, but the old reports remain readable.
+- A reserved-basin evaluation is disclosed in the L2 label and does not by itself raise the level.
+- L4 and L5 are not derived locally.
 
 | Level | Requirement |
 | --- | --- |

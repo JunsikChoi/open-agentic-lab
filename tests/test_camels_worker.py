@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from workers import camels_kr
-from workers._camels_worker import analyze, read_observations
+from workers._camels_worker import RESERVED_YEARS, analyze, evaluate_frozen, frozen_predictors, read_observations
 
 
 HEADER = b"date,discharge_vol,discharge_spec,water_level\n"
@@ -28,6 +28,12 @@ SAMPLE = rows([
     ("2020-01-01", "4"), ("2020-02-29", "0"), ("2020-03-01", "5"), ("2020-03-02", ""),
     ("2021-01-01", "999"),
 ])
+
+RESERVED = rows([
+    ("2020-12-31", "999"), ("2021-01-15", "3"), ("2021-02-10", "1"), ("2022-03-01", "9"),
+    ("2022-07-01", ""), ("2023-01-01", "999"),
+])
+FROZEN = {"monthly": [None, 2.0, 11.0, *[None] * 9], "pooled": 4.0}
 
 
 class DevelopmentCalculationTests(unittest.TestCase):
@@ -123,6 +129,84 @@ class DevelopmentCalculationTests(unittest.TestCase):
             corrupt(report, path, value)
             with self.subTest(path=path), self.assertRaises(camels_kr.PilotError):
                 camels_kr._validate_report(report, "development")
+
+
+class ReservedEvaluationTests(unittest.TestCase):
+    def test_frozen_predictors_score_reserved_days_without_refitting(self):
+        values = read_observations(RESERVED, tuple(RESERVED_YEARS))
+        self.assertEqual(sorted(d.year for d in values), [2021, 2021, 2022, 2022])
+        with patch("workers._camels_worker.statistics.median", side_effect=AssertionError("refit")):
+            report = evaluate_frozen(values, FROZEN["monthly"], FROZEN["pooled"])
+        # January falls back to pooled 4, February uses 2, March uses 11.
+        self.assertEqual(report["metrics"], {"monthly_median_mae": 4 / 3, "pooled_median_mae": 3.0})
+        self.assertEqual((report["paired_days"], report["fallback_target_days"]), (3, 1))
+        self.assertEqual(report["coverage"]["reserved_evaluation"]["expected_days"], 730)
+        self.assertEqual(report["frozen_monthly_medians"], FROZEN["monthly"])
+        report["dataset_sha256"] = "d" * 64
+        camels_kr._validate_report(report, "reserved_eval", {**FROZEN, "sha256": "d" * 64})
+        # The development reader never keeps reserved years.
+        self.assertEqual(sorted(d.year for d in read_observations(RESERVED)), [2020])
+
+    def test_no_reserved_observation_fails_without_a_score(self):
+        with self.assertRaisesRegex(ValueError, "no observed reserved"):
+            evaluate_frozen(read_observations(rows([("2021-01-01", "")]), tuple(RESERVED_YEARS)), *FROZEN.values())
+
+    def test_invalid_frozen_predictors_are_refused(self):
+        for bad in ({"monthly": [1.0] * 11, "pooled": 1.0}, {"monthly": [1.0] * 12, "pooled": -1},
+                    {"monthly": [float("nan")] * 12, "pooled": 1.0}, {"monthly": [1.0] * 12}, None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                frozen_predictors(bad)
+        with self.assertRaisesRegex(camels_kr.PilotError, "frozen medians"):
+            camels_kr.frozen_development_predictors({"training_monthly_medians": [None] * 12,
+                                                     "training_pooled_median": 1.0})
+
+    def test_reserved_entrypoint_refuses_development_member_and_oversize_before_launch(self):
+        with patch("workers.camels_kr.subprocess.run") as launch:
+            with patch.object(camels_kr, "MEMBER_SHA256", hashlib.sha256(RESERVED).hexdigest()):
+                with self.assertRaisesRegex(camels_kr.PilotError, "not the development member"):
+                    camels_kr.evaluate_reserved(RESERVED, FROZEN)
+            with patch.object(camels_kr, "RESERVED_MAX_BYTES", 10):
+                with self.assertRaisesRegex(camels_kr.PilotError, "not the development member"):
+                    camels_kr.evaluate_reserved(RESERVED, FROZEN)
+            launch.assert_not_called()
+
+    def test_malformed_reserved_reports_are_rejected(self):
+        expected = {**FROZEN, "sha256": "d" * 64}
+        for path, value in [
+            (["dataset_sha256"], "e" * 64), (["frozen_pooled_median"], 5.0),
+            (["frozen_monthly_medians", 1], 3.0), (["paired_days"], 2), (["fallback_months"], []),
+            (["metrics", "pooled_median_mae"], float("inf")), (["coverage", "training"], {}),
+        ]:
+            report = json.loads(json.dumps(evaluate_frozen(read_observations(RESERVED, tuple(RESERVED_YEARS)),
+                                                           *FROZEN.values())))
+            report["dataset_sha256"] = "d" * 64
+            target = report
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+            with self.subTest(path=path), self.assertRaises(camels_kr.PilotError):
+                camels_kr._validate_report(report, "reserved_eval", expected)
+
+
+@unittest.skipUnless(sys.platform == "linux" and sys.implementation.name == "cpython", "Linux CPython")
+class IsolatedReservedTests(unittest.TestCase):
+    def test_production_reserved_mode_under_seccomp(self):
+        report = camels_kr.evaluate_reserved(RESERVED, FROZEN)
+        self.assertEqual(report["metrics"], {"monthly_median_mae": 4 / 3, "pooled_median_mae": 3.0})
+        self.assertEqual(report["dataset_sha256"], hashlib.sha256(RESERVED).hexdigest())
+
+    def test_child_refuses_bytes_other_than_the_named_digest(self):
+        launcher = ("import os, sys; sys.path.insert(0, sys.argv[1]); "
+                    "from workers._camels_worker import main; os._exit(main(*sys.argv[2:]))")
+        root = str(Path(camels_kr.__file__).resolve().parents[1])
+        frozen = json.dumps(FROZEN)
+        for params, code in (([("0" * 64), frozen], 65), ([hashlib.sha256(RESERVED).hexdigest()], 64),
+                             ([hashlib.sha256(RESERVED).hexdigest(), "{}"], 66)):
+            with self.subTest(code=code):
+                result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", launcher, root, "reserved_eval",
+                                         *params], input=RESERVED, capture_output=True, env={}, cwd="/", timeout=10)
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(result.stdout, b"")
 
 
 @unittest.skipUnless(sys.platform == "linux" and sys.implementation.name == "cpython", "Linux CPython")

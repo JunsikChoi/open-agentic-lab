@@ -221,7 +221,8 @@ def _project_action(project: dict, artifacts: dict, source_at: Callable[[int], I
         if status == "approved":
             return "export"
         analysis = artifacts.get("analysis")
-        if analysis and analysis["payload"]["evidence_class"] == "demo":
+        # A reviewed synthetic walkthrough or a reviewed empirical study can be approved for local export.
+        if analysis and analysis["payload"].get("evidence_class") not in (None, "model_suggestion"):
             return "review_export"
         return "review_release_policy"
     return _analysis_action(project, artifacts, source_at) if project["stage"] == "analysis" else "prepare"

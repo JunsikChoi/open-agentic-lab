@@ -257,7 +257,8 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_release_actions_reflect_implemented_export_scope(self):
         project = {"stage": "ready", "status": "draft"}
-        for evidence, action in (("demo", "review_export"), ("development_estimate", "review_release_policy")):
+        for evidence, action in (("demo", "review_export"), ("development_estimate", "review_export"),
+                                 (None, "review_release_policy")):
             self.assertEqual(workspace._project_action(project, {"analysis": {"payload": {"evidence_class": evidence}}}, self.fail),
                              action)
 

@@ -20,7 +20,7 @@ Gauge IDs and locations come from `CAMELS-KR/CAMELS_KR_location_attributes.csv` 
 
 Fit one constant baseline from the median of every observed training day. The seasonal predictor uses the training median for each calendar month. When a month has no training observations, use the pooled training median and identify that month in the output. We specified the fallback after checking coverage and before computing scores. January needs it and February has only five observations across the four training years. Score both predictors on the same observed days, taking the mean absolute error (MAE) in mm/day. Omit missing measurements without interpolation. A higher seasonal MAE favors the constant baseline, and equal MAEs show no improvement.
 
-The 2020 development check measures performance at the training gauge in a later year. A future investigator can apply both frozen predictors to the reserved gauge and dates without retraining or choosing the target by its error. Missing days may differ systematically from observed days. One training gauge, one reserved gauge, and shared regional weather limit what the comparison can establish about other rivers or extreme flows. Human approval and an independently conducted reproduction are still pending.
+The 2020 development check measures performance at the training gauge in a later year. After G4, an investigator can apply both frozen predictors to the reserved gauge and dates once, without retraining or choosing the target by its error. See [Reserved-gauge evaluation](#reserved-gauge-evaluation). Missing days may differ systematically from observed days. One training gauge, one reserved gauge, and shared regional weather limit what the comparison can establish about other rivers or extreme flows. Human approval of an actual development run, the reserved evaluation itself and an independently conducted reproduction are still pending.
 
 ## Retrieve the development gauge
 
@@ -89,6 +89,23 @@ python3 -m apps.cli camels-run "$project" --revision "$revision" --actor "$actor
 python3 -m apps.cli show "$project"
 ```
 
-Inspect the run in the dashboard or CLI. A successful run records training counts, per-month medians (null for an empty month), pooled median, fallback months and affected scoring days, both MAEs, the dataset and method hashes, Python version and links to G2/G3 inputs. A failed computation records its reason. G4 is a separate human decision. The CLI has no scoring route for the reserved gauge. Independent evaluation, independent reproduction and public release remain open.
+Inspect the run in the dashboard or CLI. A successful run records training counts, per-month medians (null for an empty month), pooled median, fallback months and affected scoring days, both MAEs, the dataset and method hashes, Python version and links to G2/G3 inputs. A failed computation records its reason. G4 is a separate human decision. Development commands never read the reserved gauge.
 
-Run the software checks offline with `python3 -m unittest -v tests.test_camels_worker tests.test_camels_pilot`. Numerical expectations in these tests use invented measurements. The framework's ten-row demo uses a separate dataset and method.
+## Reserved-gauge evaluation
+
+The reserved gauge is a separate, explicitly confirmed route. `camels-prepare`, `camels-run`, the workspace overview and the workbench never open a reserved file. The workbench only lists prepared reserved digests by file name.
+
+1. **Prepare.** `python3 -m apps.cli camels-prepare-reserved --input "$reserved_csv" [--sha256 DIGEST]` stores the bytes as `camels-kr-reserved-<sha256>.csv` in the private lab. Only the size and the CSV header are checked; no observation is parsed, counted or scored. The reserved member's digest is not pinned by this framework, because recording it would have meant opening the holdout. Supply `--sha256` when you have obtained the digest independently, and the result records `identity_check: "expected_sha256_matched"`. Otherwise it records `content_address_only`. Bytes equal to the development member are refused.
+2. **Evaluate once.** `python3 -m apps.cli camels-eval-reserved "$project" --revision N --actor NAME --request-id ID --confirm-reserved-once [--reserved-sha256 DIGEST]`. The API equivalent is `POST /api/v1/projects/{id}/analyze` with `method: "camels-eval-reserved"` and `confirm_reserved_once: true`. Evaluation requires all of the following:
+   - an accepted G4 decision on an `oal.camels_kr.monthly_median` development run;
+   - the same installed method digest as that run;
+   - the current CAMELS-KR protocol and manifest;
+   - exactly one prepared reserved file, or the chosen digest.
+3. **Isolated scoring.** The isolated Linux seccomp worker runs in `reserved_eval` mode with the run's recorded monthly medians, pooled median and fallback months. It scores both predictors on observed 2021–2022 days with paired MAE and fits nothing; the worker report echoes the frozen values, and a mismatch is refused.
+4. **Recording.** The result is an immutable `reserved_evaluation` record with `evidence_class: "independent_evaluation"`. The development run is unchanged.
+
+**Single use.** Once a reserved evaluation succeeds in a project, every later attempt in that project is refused, including after the protocol is revised and rerun. The spent record remains in history and in any empirical export. A failed attempt, such as a malformed file or a worker failure, is recorded with its reason and may be retried with a fresh confirmation. A succeeded evaluation of the same reserved bytes in another project of the same lab is not refused, but each new record lists it under `lab_prior_uses`. The evaluation is disclosed in the L2 label. It does not raise the evidence level; L3 requires an independent reproduction ([research protocol](RESEARCH_PROTOCOL.md#reproduction-records)).
+
+**Method digest change.** This release adds the reserved mode to `workers/camels_kr.py` and `workers/_camels_worker.py`, which changes the method SHA-256 embedded in `camels-plan hypothesis`. A protocol accepted at G2 under the earlier digest no longer matches the installed method. Review the new proposal at G2 (and G3/G4 after it) before running again.
+
+Run the software checks offline with `python3 -m unittest -v tests.test_camels_worker tests.test_camels_pilot`. Numerical expectations in these tests use invented measurements, including an invented reserved CSV. One test runs the production `reserved_eval` mode under seccomp on that invented file. The framework's ten-row demo uses a separate dataset and method.

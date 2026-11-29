@@ -94,9 +94,29 @@ class OperatorTests(unittest.TestCase):
         self.assertNotIn("provider_run", path.read_text())
         self.assertEqual(self.cli("verify-export", "--input", str(path))["metrics"],
                          {"baseline_mae": 1.7, "prediction_mae": 0.7})
+        run = next(r for r in self.cli("show", pid)["records"] if r["kind"] == "run")
+        report = self.private.parent / "reproduction.json"
+        report.write_text(json.dumps({
+            "reproducer": "Second operator", "analysis_record_id": run["id"],
+            "method_sha256": run["payload"]["result"]["method"]["sha256"], "dataset_sha256": "e" * 64,
+            "independent_data": True, "outcome": "reproduced", "metrics": {"prediction_mae": 0.7},
+            "notes": "Synthetic integration test."}))
+        project = self.cli("record-reproduction", pid, "--revision", str(project["revision"]), "--actor", "Test",
+                           "--input", str(report), "--request-id", "repro")
+        self.assertEqual(project["status"], "draft")
+        self.cli("export", pid, "--revision", str(project["revision"]), success=False)
         self.cli("revise", pid, "manuscript", "--revision", str(project["revision"]), "--actor", "Test",
                  "--reason", "Amend the wording", "--request-id", "revision")
         self.cli("export", pid, "--revision", str(project["revision"]), success=False)
+
+    def test_reserved_evaluation_requires_explicit_confirmation(self):
+        project = self.create()
+        args = ["camels-eval-reserved", project["id"], "--revision", "1", "--actor", "Test", "--request-id", "r"]
+        self.assertIn("--confirm-reserved-once", self.cli(*args, success=False))
+        self.assertIn("accepted G4", self.cli(*args, "--confirm-reserved-once", success=False))
+        self.assertEqual(len(self.cli("show", project["id"])["records"]), 1)
+        missing = self.private.parent / "absent.csv"
+        self.assertIn("Error", self.cli("camels-prepare-reserved", "--input", str(missing), success=False))
 
     def test_offline_metadata_never_needs_a_provider(self):
         metadata = self.cli("metadata", "energy_data")

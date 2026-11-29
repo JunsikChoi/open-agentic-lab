@@ -405,7 +405,7 @@ class LabHandler(BaseHTTPRequestHandler):
             return self.json(MetadataLookup(self.store).refresh(domain))
 
         act_match = re.fullmatch(
-            r"/api/v1/projects/([a-zA-Z0-9_-]+)/(submit|decide|revise|analyze|suggest|approve-export|export)",
+            r"/api/v1/projects/([a-zA-Z0-9_-]+)/(submit|decide|revise|analyze|suggest|approve-export|export|reproductions)",
             path,
         )
         if act_match:
@@ -462,9 +462,29 @@ class LabHandler(BaseHTTPRequestHandler):
                     project = workflow.fixture(self.store, project_id, revision, request_id, actor)
                 elif method == "camels-run":
                     project = workflow.camels_development(self.store, project_id, revision, request_id, actor)
+                elif method == "camels-eval-reserved":
+                    if body.get("confirm_reserved_once") is not True:
+                        raise BadRequest("Field 'confirm_reserved_once' must be true for the single reserved evaluation.")
+                    reserved_sha256 = body.get("reserved_sha256")
+                    if reserved_sha256 is not None and not isinstance(reserved_sha256, str):
+                        raise BadRequest("Field 'reserved_sha256' must be a string or null.")
+                    project = workflow.camels_evaluate_reserved(
+                        self.store, project_id, revision, request_id, actor,
+                        confirm_reserved_once=True, reserved_sha256=reserved_sha256,
+                    )
+                    # The project status is unchanged by a failed attempt; report the attempt itself.
+                    summary = workflow.reserved_evaluation_summary(self.store, project_id, project["revision"])
+                    project = {**project, "evaluation": summary}
                 else:
-                    raise BadRequest("Supported methods are 'fixture' and 'camels-run'.")
+                    raise BadRequest("Supported methods are 'fixture', 'camels-run' and 'camels-eval-reserved'.")
                 return self.json(project)
+
+            if action == "reproductions":
+                report = body.get("report")
+                if not isinstance(report, dict):
+                    raise BadRequest("Field 'report' must be a JSON object.")
+                project = workflow.record_reproduction(self.store, project_id, revision, request_id, actor, report)
+                return self.json(project, status=201)
 
             if action == "suggest":
                 role = req_str("role")

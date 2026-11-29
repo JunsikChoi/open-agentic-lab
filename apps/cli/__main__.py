@@ -43,7 +43,8 @@ def parser() -> argparse.ArgumentParser:
     selector = metadata.add_mutually_exclusive_group()
     selector.add_argument("--refresh", action="store_true", help="send the fixed public domain query to Crossref")
     selector.add_argument("--snapshot", type=int, help="read a previously saved lookup revision")
-    verify = commands.add_parser("verify-export", help="verify a synthetic export and independently repeat the fixture locally")
+    verify = commands.add_parser("verify-export", help="verify a local export: repeat the synthetic fixture, or check "
+                                 "an empirical bundle's digests, gates and labels without re-executing its data")
     verify.add_argument("--input", type=Path, required=True)
     example = commands.add_parser("fixture-template", help="print an illustrative stage input as JSON")
     example.add_argument("stage", choices=workflow.EXAMPLE_INPUTS)
@@ -51,6 +52,10 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("stage", choices=("literature", "hypothesis"))
     prepare = commands.add_parser("camels-prepare", help="verify and store the pinned development gauge; report coverage")
     prepare.add_argument("--input", type=Path, required=True, help="original CAMELS-KR v1.1 gauge 1001620 CSV")
+    reserved = commands.add_parser("camels-prepare-reserved",
+                                   help="store the reserved gauge 2001655 CSV separately under its SHA-256 (header check only)")
+    reserved.add_argument("--input", type=Path, required=True, help="original CAMELS-KR v1.1 gauge 2001655 CSV")
+    reserved.add_argument("--sha256", help="expected SHA-256 of the reserved member, if known")
     for name, help_text in [
         ("show", "inspect project and immutable history"),
         ("create", "open a human-scoped project"),
@@ -60,8 +65,10 @@ def parser() -> argparse.ArgumentParser:
         ("revise", "reopen an earlier stage with a recorded reason"),
         ("fixture", "execute the fixed synthetic numeric comparison"),
         ("camels-run", "execute the approved CAMELS-KR development comparison"),
+        ("camels-eval-reserved", "score the accepted frozen development predictors once on the reserved gauge"),
+        ("record-reproduction", "record an independent reproduction attempt of a succeeded run"),
         ("suggest", "request one bounded offline role suggestion"),
-        ("approve-export", "authorize the current illustrative draft for local export"),
+        ("approve-export", "authorize the current reviewed draft for local export only"),
         ("export", "write the approved local JSON bundle to private exports"),
     ]:
         command = commands.add_parser(name, help=help_text)
@@ -98,6 +105,12 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("role", choices=ROLES)
             command.add_argument("--retry-of")
             command.add_argument("--local-model", metavar="ALIAS", help="use this model on the operator’s direct loopback llama-server; default is mock")
+        elif name == "camels-eval-reserved":
+            command.add_argument("--confirm-reserved-once", action="store_true", required=True,
+                                 help="confirm this single use of the reserved holdout")
+            command.add_argument("--reserved-sha256", help="choose a prepared reserved gauge by SHA-256")
+        elif name == "record-reproduction":
+            command.add_argument("--input", type=Path, required=True, help="UTF-8 JSON reproduction report")
         elif name == "approve-export":
             command.add_argument("--reason", required=True)
             command.add_argument("--rights-checked", action="store_true", required=True)
@@ -164,6 +177,8 @@ def execute(args):
     store = Store(args.data_dir)
     if command == "camels-prepare":
         return camels_pilot.prepare(store.directory, args.input)
+    if command == "camels-prepare-reserved":
+        return camels_pilot.prepare_reserved(store.directory, args.input, expected_sha256=args.sha256)
     if command == "triage-history":
         return triage_history(store, args.candidate_id)
     if command == "triage":
@@ -204,6 +219,13 @@ def execute(args):
         return workflow.fixture(*operation)
     if command == "camels-run":
         return workflow.camels_development(*operation)
+    if command == "camels-eval-reserved":
+        project = workflow.camels_evaluate_reserved(*operation, confirm_reserved_once=args.confirm_reserved_once,
+                                                    reserved_sha256=args.reserved_sha256)
+        return {**project, "evaluation": workflow.reserved_evaluation_summary(store, args.project_id,
+                                                                               project["revision"])}
+    if command == "record-reproduction":
+        return workflow.record_reproduction(*operation, read_object(args.input))
     if command == "suggest":
         options = {"retry_of": args.retry_of}
         if args.local_model is not None:
@@ -231,6 +253,9 @@ def main(argv=None) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         if args.command in ("fixture", "camels-run") and result["status"] == "changes_requested":
             print("The computation failed. Its run record is saved; inspect it with show.", file=sys.stderr)
+            return 1
+        if args.command == "camels-eval-reserved" and result["evaluation"]["status"] != "succeeded":
+            print("The reserved evaluation failed. Its record is saved; inspect it with show.", file=sys.stderr)
             return 1
         if args.command == "suggest" and result["invocation"]["status"] != "succeeded":
             print("The model invocation has no current successful result. Inspect the invocation record.", file=sys.stderr)

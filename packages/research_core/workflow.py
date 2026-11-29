@@ -2,20 +2,25 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Sequence
 
 from workers import camels_kr
 from workers.fixture import FixtureError, run_fixture
 
-from . import camels_pilot
+from . import camels_pilot, evidence
 from .store import Conflict, LabError, Store
 
 from .protocol import (
-    ARTIFACT_KINDS, OUTCOMES, STAGES,
+    ARTIFACT_KINDS, OUTCOMES, SHA256_PATTERN, STAGES,
     DEMO_SHA256 as DEMO_SHA256, EXAMPLE_INPUTS as EXAMPLE_INPUTS,
-    json_digest, record_ref, validate_content, validate_fixture_inputs, validate_text,
+    evidence_record_error, json_digest, record_ref, validate_content, validate_fixture_inputs,
+    validate_reproduction, validate_text,
 )
-from .reproduction import verification_instructions, verify_bundle as verify_bundle
+from .reproduction import (
+    EMPIRICAL_KIND, empirical_limitations, empirical_verification_instructions, verification_instructions,
+    verify_bundle as verify_bundle,
+)
 
 def _state(records: Sequence[dict]) -> tuple[dict, dict]:
     current, decisions = {}, {}
@@ -78,6 +83,62 @@ def _check_prior_holdouts(content: dict, protocol: dict, records: list[dict]) ->
             raise LabError("the revised confirmatory protocol reuses a previously frozen evaluation group")
 
 
+def _resolve_claims(claims: list[dict], records: list[dict]) -> list[dict]:
+    """Pin each cited record by ID and digest; unknown or non-evidentiary records are refused."""
+    by_id = {record["id"]: record for record in records}
+    resolved = []
+    for claim in claims:
+        refs = {}
+        for key, relation in (("evidence_ids", "supports"), ("counter_evidence_ids", "contradicts")):
+            refs[relation] = []
+            for record_id in claim[key]:
+                record = by_id.get(record_id)
+                if record is None:
+                    raise LabError(f"claim {claim['id']!r} cites unknown record {record_id!r} in this project")
+                reason = evidence_record_error(record)
+                if reason:
+                    raise LabError(f"claim {claim['id']!r} cannot cite record {record_id!r}: {reason}")
+                refs[relation].append(record_ref(record))
+        resolved.append({"claim_id": claim["id"], **refs})
+    return resolved
+
+
+def _clear_approval(project: dict) -> dict:
+    """A new verification record changes the exportable contents; a prior export approval lapses."""
+    return {"status": "draft"} if project["status"] == "approved" else {}
+
+
+def record_reproduction(store: Store, id: str, revision: int, request_id: str, actor: str, report: dict) -> dict:
+    """Record an operator-supplied reproduction attempt of one succeeded run, whatever its outcome."""
+    validate_text(actor, "actor", 120)
+    validate_reproduction(report)
+
+    def apply(project, records):
+        run = next((r for r in records if r["id"] == report["analysis_record_id"]), None)
+        if run is None or run["kind"] != "run":
+            raise LabError("analysis_record_id must identify an analysis run in this project")
+        if run["payload"].get("status") != "succeeded":
+            raise LabError("only a succeeded analysis run can be reproduced")
+        result = run["payload"].get("result") or {}
+        original_dataset = result.get("dataset_sha256")
+        original_method = (result.get("method") or {}).get("sha256")
+        if report["independent_data"] and report["dataset_sha256"] == original_dataset:
+            raise LabError("independent_data cannot be true when the dataset digest equals the original run's")
+        body = {
+            "actor": actor, "reproducer": report["reproducer"], "analysis": record_ref(run),
+            "evidence_class": "demo" if run["payload"]["evidence_class"] == "demo" else "reproduction_report",
+            "method_sha256": report["method_sha256"], "dataset_sha256": report["dataset_sha256"],
+            "method_matches_original": report["method_sha256"] == original_method,
+            "dataset_matches_original": report["dataset_sha256"] == original_dataset,
+            "independent_data": report["independent_data"], "outcome": report["outcome"],
+            "metrics": report["metrics"], "original_metrics": result.get("metrics"), "notes": report["notes"],
+            "verification": "operator_recorded",
+        }
+        return _clear_approval(project), [{"kind": "reproduction_report", "payload": body}]
+
+    return store.mutate(id, revision, request_id, "record_reproduction", {"actor": actor, "report": report}, apply)
+
+
 def submit(store: Store, id: str, revision: int, request_id: str, actor: str, content: dict) -> dict:
     validate_text(actor, "actor", 120)
 
@@ -98,6 +159,8 @@ def submit(store: Store, id: str, revision: int, request_id: str, actor: str, co
             body["question"] = project["question"]
         if stage == "manuscript":
             body["claim_basis"] = record_ref(inputs[content["basis_stage"]])
+            if "claims" in content:
+                body["claim_refs"] = _resolve_claims(content["claims"], records)
         return {"status": "review_pending"}, [{"kind": "artifact", "payload": body}]
 
     return store.mutate(id, revision, request_id, "submit", {"actor": actor, "content": content}, apply)
@@ -212,21 +275,144 @@ def _analysis(store: Store, id: str, revision: int, request_id: str, actor: str,
     return store.mutate(id, revision, request_id, method, {"actor": actor}, apply)
 
 
+def reserved_evaluation_blocker(project: dict, records: list[dict]) -> str | None:
+    """Explain why a reserved-gauge evaluation is not allowed now, or return None. Reads no file."""
+    if project["status"] in ("paused", "rejected"):
+        return "reopen this stage with a reason before continuing"
+    run = accepted_inputs(records).get("analysis")
+    result = (run or {}).get("payload", {}).get("result") or {}
+    if (run is None or run["kind"] != "run" or run["payload"].get("status") != "succeeded"
+            or run["payload"].get("evidence_class") != "development_estimate"
+            or (result.get("method") or {}).get("id") != evidence.CAMELS_METHOD_ID):
+        return "a reserved evaluation requires an accepted G4 CAMELS-KR development run"
+    if result["method"].get("sha256") != camels_kr.method_identity()["sha256"]:
+        return "the installed CAMELS-KR method differs from the frozen development run; review a new run first"
+    spent = next((r for r in records if r["kind"] == "reserved_evaluation"
+                  and r["payload"].get("status") == "succeeded"), None)
+    if spent is not None:
+        return (f"the reserved gauge holdout was already evaluated in this project (record {spent['id']}); "
+                "a second evaluation is refused")
+    return None
+
+
+def camels_evaluate_reserved(store: Store, id: str, revision: int, request_id: str, actor: str, *,
+                             confirm_reserved_once: bool, reserved_sha256: str | None = None) -> dict:
+    """Score the frozen, accepted development predictors once on the separately prepared reserved gauge.
+
+    The G4 development run is never modified. A failed attempt is recorded and may be retried; a
+    succeeded evaluation spends the holdout for this project.
+    """
+    validate_text(actor, "actor", 120)
+    if confirm_reserved_once is not True:
+        raise LabError("confirm that the reserved gauge is evaluated once with the frozen development predictors")
+    if reserved_sha256 is not None and (not isinstance(reserved_sha256, str)
+                                        or not re.fullmatch(SHA256_PATTERN, reserved_sha256)):
+        raise LabError("reserved_sha256 must be a lowercase SHA-256")
+
+    def apply(project, records):
+        blocker = reserved_evaluation_blocker(project, records)
+        if blocker:
+            raise LabError(blocker)
+        accepted = accepted_inputs(records)
+        camels_pilot.validate_inputs(project, accepted)
+        prepared = camels_pilot.prepared_reserved(store.directory)
+        if reserved_sha256 is not None:
+            if reserved_sha256 not in prepared:
+                raise LabError("prepare this reserved gauge digest with camels-prepare-reserved first")
+            digest = reserved_sha256
+        elif len(prepared) == 1:
+            digest = prepared[0]
+        else:
+            raise LabError("prepare the reserved gauge with camels-prepare-reserved first" if not prepared
+                           else "several reserved gauge files are prepared; choose one by SHA-256")
+        run = accepted["analysis"]
+        body = {"actor": actor, "evidence_class": "independent_evaluation", "development_run": record_ref(run),
+                "depends_on": [record_ref(accepted[key]) for key in ("hypothesis", "data")],
+                "confirm_reserved_once": True, "reserved_sha256": digest,
+                "prior_failed_attempts": [r["id"] for r in records if r["kind"] == "reserved_evaluation"],
+                "lab_prior_uses": _lab_reserved_uses(store, project["id"], digest)}
+        try:
+            body["result"] = camels_pilot.evaluate_reserved(store.directory, run["payload"]["result"], digest)
+        except (camels_kr.PilotError, OSError, LabError) as error:
+            body.update(status="failed", error=str(error)[:500])
+        else:
+            body["status"] = "succeeded"
+        return _clear_approval(project), [{"kind": "reserved_evaluation", "payload": body}]
+
+    params = {"actor": actor, "confirm_reserved_once": True, "reserved_sha256": reserved_sha256}
+    return store.mutate(id, revision, request_id, "camels_evaluate_reserved", params, apply)
+
+
+def reserved_evaluation_summary(store: Store, id: str, revision: int) -> dict:
+    """Identify the reserved evaluation written at a revision, so callers can report a failed attempt."""
+    record = next((r for r in reversed(store.records(id))
+                   if r["kind"] == "reserved_evaluation" and r["revision"] == revision), None)
+    return {"id": record["id"] if record else None,
+            "status": record["payload"]["status"] if record else "unknown",
+            "error": record["payload"].get("error") if record else None}
+
+
+def _lab_reserved_uses(store: Store, project_id: str, digest: str) -> list[dict]:
+    """Disclose succeeded evaluations of the same reserved bytes in other projects of this lab."""
+    uses = []
+    for other in store.projects():
+        if other["id"] == project_id:
+            continue
+        for record in store.records(other["id"]):
+            body = record["payload"]
+            if (record["kind"] == "reserved_evaluation" and body.get("status") == "succeeded"
+                    and body.get("reserved_sha256") == digest):
+                uses.append({"project_id": other["id"], "record_id": record["id"]})
+    return uses
+
+
 def _release_contents(project: dict, records: list[dict]) -> dict:
     inputs = _ready_inputs(project, records)
     if project["stage"] != "ready" or set(inputs) != ARTIFACT_KINDS.keys():
         raise LabError("a local release requires all seven current gate decisions")
     run = inputs["analysis"]
-    if run["kind"] != "run" or run["payload"]["evidence_class"] != "demo":
-        raise LabError("only synthetic software walkthrough export is implemented")
+    if run["kind"] != "run" or run["payload"].get("status") != "succeeded":
+        raise LabError("a local release requires an accepted successful analysis run")
     decisions = _state(records)[1]
     # Copy only active, explicitly reviewed artifacts. Exclude project metadata, origin,
     # discarded revisions, private audit history and model suggestions.
     stages = {key: {"artifact": inputs[key], "decision": decisions[key]} for key in ARTIFACT_KINDS}
-    return {"schema_version": 1, "kind": "synthetic_software_walkthrough", "scope": "local_export_only",
-            "evidence_class": "demo", "empirical_outcome": "not_evaluated",
-            "limitations": "Only a software fixture was evaluated. No independent empirical result.",
-            "reproduction": verification_instructions(), "stages": stages}
+    if run["payload"]["evidence_class"] == "demo":
+        return {"schema_version": 1, "kind": "synthetic_software_walkthrough", "scope": "local_export_only",
+                "evidence_class": "demo", "empirical_outcome": "not_evaluated",
+                "limitations": "Only a software fixture was evaluated. No independent empirical result.",
+                "reproduction": verification_instructions(), "stages": stages}
+    return _empirical_contents(records, inputs, stages)
+
+
+def _empirical_contents(records: list[dict], inputs: dict, stages: dict) -> dict:
+    """A reviewed observational study, labeled exactly as recorded, including negative outcomes.
+
+    The contents are a pure function of the journal so that the approval digest can be recomputed.
+    Every reproduction and reserved evaluation is disclosed, including historical and failed ones.
+    """
+    reproductions = [r for r in records if r["kind"] == "reproduction_report"]
+    reserved = [r for r in records if r["kind"] == "reserved_evaluation"]
+    claims = evidence.normalize_claims(inputs["manuscript"])
+    included = {r["id"] for r in (*inputs.values(), *reproductions, *reserved)}
+    by_id = {r["id"]: r for r in records}
+    cited = [by_id[rid] for rid in evidence.claim_record_ids(claims) if rid not in included]
+    gate = stages["validation"]["decision"]["payload"]
+    return {
+        "schema_version": 1, "kind": EMPIRICAL_KIND, "scope": "local_export_only",
+        "evidence_class": inputs["analysis"]["payload"]["evidence_class"],
+        "evidence_level": evidence.evidence_level(current_artifacts(records), inputs, records),
+        "outcome": gate["outcome"], "outcome_scope": gate["outcome_scope"], "claims": claims,
+        "reproductions": reproductions, "reserved_evaluations": reserved, "evidence_records": cited,
+        "external_review": "not_obtained", "publication": "not_published",
+        "limitations": empirical_limitations(stages),
+        "reproduction": empirical_verification_instructions(), "stages": stages,
+    }
+
+
+def release_kind(project: dict, records: list[dict]) -> str:
+    """Name the bundle an export approval would cover, or raise the reason it is unavailable."""
+    return _release_contents(project, records)["kind"]
 
 
 def approve_export(store: Store, id: str, revision: int, request_id: str, actor: str,
@@ -244,6 +430,8 @@ def approve_export(store: Store, id: str, revision: int, request_id: str, actor:
                 "draft": record_ref(draft),
                 "draft_sha256": hashlib.sha256(draft["payload"]["content"]["draft"].encode()).hexdigest(),
                 "bundle_sha256": json_digest(bundle)}
+        if bundle["kind"] == EMPIRICAL_KIND:
+            body["bundle_kind"] = EMPIRICAL_KIND
         return {"status": "approved"}, [{"kind": "export_approval", "payload": body}]
 
     return store.mutate(id, revision, request_id, "approve_export", {
