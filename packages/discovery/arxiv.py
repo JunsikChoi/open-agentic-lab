@@ -82,7 +82,13 @@ def normalize_id(value: object) -> tuple[str, str | None] | None:
     if match is None:
         return None
     base = match.group(1)
-    base = base if "/" not in base else base.split("/")[0].lower() + "/" + base.split("/")[1]
+    if "/" in base:
+        archive, number = base.split("/", 1)
+        if "." in archive:
+            prefix, sub = archive.split(".", 1)
+            base = f"{prefix.lower()}.{sub.upper()}/{number}"
+        else:
+            base = f"{archive.lower()}/{number}"
     return base, (match.group(2).lower() if match.group(2) else None)
 
 
@@ -137,10 +143,13 @@ def build_search_query(query: str, categories: list[str]) -> str:
     return expression
 
 
+MAX_RETRY_DELAY = 3600
+
+
 def _retry_delay(value: str | None) -> int:
     fallback = 5 * 60
     if value is not None and value.isascii() and value.isdigit() and len(value) < 8:
-        return max(fallback, int(value))
+        return min(MAX_RETRY_DELAY, max(fallback, int(value)))
     return fallback
 
 
@@ -169,8 +178,11 @@ def https_transport(path: str) -> bytes:
                 raise ArxivFailure("invalid_response")
             body = bytearray()
             while len(body) <= MAX_BYTES:
-                if time.monotonic() >= deadline:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     raise ArxivFailure("timed_out")
+                if conn.sock is not None:
+                    conn.sock.settimeout(max(0.1, min(READ_TIMEOUT_SECONDS, remaining)))
                 chunk = response.read1(min(16384, MAX_BYTES + 1 - len(body)))
                 if not chunk:
                     return bytes(body)
@@ -363,6 +375,7 @@ class ArxivLookup:
             raise LabError("sort must be one of: " + ", ".join(SORTS))
         scope = definition["arxiv_categories"] if categories is None else domains.validate_categories(categories)
         search_query = build_search_query(query, scope)
+        domains.check_benign(re.sub(r"\b(?:all|cat):", " ", search_query), subject="This search query")
         sort_by, order = SORTS[sort]
         path = PATH + "?" + urlencode({"search_query": search_query, "start": 0, "max_results": max_results,
                                        "sortBy": sort_by, "sortOrder": order})

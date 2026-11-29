@@ -487,6 +487,8 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(hazardous[0], 422)
         self.assertIn("out of scope", hazardous[2])
 
+        self.assertEqual(self.post("/api/v1/domains", {**self.WORLD_MODELS, "actor": "o", "rationale": "r",
+                                                       "safety_attestation": True, "unexpected": 1})[0], 400)
         status, _, raw = self.register_world_models()
         created = json.loads(raw)
         self.assertEqual((status, created["id"], created["revision"], created["kind"]), (201, "world_models", 1, "custom"))
@@ -552,6 +554,9 @@ class DashboardTests(unittest.TestCase):
         config = json.loads(self.request("/api/v1/settings/provider")[2])
         self.assertEqual((config["max_project_calls"], config["api_key_present"]), (12, False))
         self.assertEqual(self.post("/api/v1/settings/provider", {"actor": "o", "api_key": "sk-secret"})[0], 400)
+        for bad_key in ("apiKey", "API_KEY", "openai_api_key", "auth_header", "unknown_field"):
+            with self.subTest(bad_key=bad_key):
+                self.assertEqual(self.post("/api/v1/settings/provider", {"actor": "o", bad_key: "sk-x"})[0], 400)
         self.assertEqual(self.post("/api/v1/settings/provider", {"actor": "o", "endpoint_url": "http://evil.example:80"})[0], 422)
         self.assertEqual(self.post("/api/v1/settings/provider", {"actor": "o", "max_project_calls": 1000})[0], 422)
         status, _, raw = self.post("/api/v1/settings/provider", {

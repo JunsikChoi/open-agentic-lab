@@ -120,6 +120,17 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(LabError, "out of scope"):
             domains.register(self.store, definition(), actor="A", rationale="Bioweapon defence", request_id="r",
                              safety_attestation=True)
+        for evasive in (
+            "biological\nengineering", "synthetic  biology", "synthetic-biology", "offensive-cyber",
+            "cyber-warfare", "unsafe-physical-experiments", "mal\u200bware", "mal\u00adware",
+            "\uff4d\uff41\uff4c\uff57\uff41\uff52\uff45", "bioengineering research", "bioweaponry study",
+        ):
+            with self.subTest(evasive=evasive):
+                self.assertIsNotNone(domains.restricted_reason(evasive))
+        for benign in ("exploits temporal structure", "explosive transients", "seawater_intrusion",
+                       "bomb_calorimetry", "algal toxins", "JEPA world models"):
+            with self.subTest(benign=benign):
+                self.assertIsNone(domains.restricted_reason(benign))
         self.assertEqual(self.store.custom_domains(), [])
 
     def test_metadata_lookup_uses_custom_default_query(self):

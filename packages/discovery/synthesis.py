@@ -116,14 +116,13 @@ def validate_output(raw: object, papers: list[dict]) -> tuple[list[dict], list[d
             raise SynthesisError("invalid_response")
         verified, ungrounded = [], []
         for value in cited:
-            if not isinstance(value, str) or len(value) > 64:
-                raise SynthesisError("invalid_response")
-            parsed = normalize_id(value)
+            cleaned = _clean_text(value, 64)
+            parsed = normalize_id(cleaned)
             if parsed is not None and parsed[0] in by_id:
                 if parsed[0] not in verified:
                     verified.append(parsed[0])
             else:
-                ungrounded.append(value)
+                ungrounded.append(cleaned)
         if not verified:
             rejected.append({"index": index, "title": proposal["title"][:200], "reason": "no_verified_citations",
                              "ungrounded_citations": ungrounded})
@@ -292,17 +291,23 @@ def synthesize(
     return store.finish_synthesis(request_id, run, candidates)
 
 
+def _enrich_candidate(store: Store, item: dict) -> dict:
+    history = store.triage_history(item["id"])
+    return {**item, "triage_history": history, "triage_revision": len(history),
+            "triage_status": history[-1]["decision"] if history else "unreviewed",
+            "linked_project_ids": [entry["project_id"] for entry in history if entry.get("project_id")]}
+
+
+def candidate(store: Store, candidate_id: str) -> dict:
+    """One stored synthesized candidate with private triage history."""
+    return _enrich_candidate(store, store.synthesized_candidate(candidate_id))
+
+
 def candidates(store: Store, domain: str | None = None) -> list[dict]:
     """Stored synthesized candidates with private triage history. Reads the lab only."""
     if domain is not None and domain not in store.allowed_domains():
         raise LabError("unsupported research domain")
-    result = []
-    for item in store.synthesized_candidates(domain):
-        history = store.triage_history(item["id"])
-        result.append({**item, "triage_history": history, "triage_revision": len(history),
-                       "triage_status": history[-1]["decision"] if history else "unreviewed",
-                       "linked_project_ids": [entry["project_id"] for entry in history if entry.get("project_id")]})
-    return result
+    return [_enrich_candidate(store, item) for item in store.synthesized_candidates(domain)]
 
 
 def _reviewed(store: Store, candidate_id: str, expected_sha256: str, actor: str, rationale: str) -> dict:

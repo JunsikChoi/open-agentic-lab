@@ -63,9 +63,7 @@ def validate(values: dict[str, Any], current: dict[str, Any] | None = None) -> d
     return merged
 
 
-def effective(store: Store) -> dict[str, Any]:
-    """Explicit values with defaults applied. Reports whether the key variable is set, never its value."""
-    saved = store.settings()
+def _render_effective(saved: dict[str, Any]) -> dict[str, Any]:
     values = saved["values"]
     project_default, role_default = _limit_defaults()
     allow_remote = values.get("allow_remote", False)
@@ -84,12 +82,20 @@ def effective(store: Store) -> dict[str, Any]:
     }
 
 
+def effective(store: Store) -> dict[str, Any]:
+    """Explicit values with defaults applied. Reports whether the key variable is set, never its value."""
+    return _render_effective(store.settings())
+
+
 def save(store: Store, updates: dict[str, Any], *, actor: str, request_id: str,
          expected_revision: int | None = None) -> dict[str, Any]:
-    current = store.settings()
-    values = validate(updates, current["values"])
-    store.save_settings(values, actor=actor, request_id=request_id, expected_revision=expected_revision)
-    return effective(store)
+    if not isinstance(updates, dict):
+        raise LabError("expected a settings object")
+    saved = store.save_settings(
+        updates, actor=actor, request_id=request_id, expected_revision=expected_revision,
+        merge=lambda current: validate(updates, current),
+    )
+    return _render_effective(saved)
 
 
 def limits(store: Store) -> tuple[int, int]:

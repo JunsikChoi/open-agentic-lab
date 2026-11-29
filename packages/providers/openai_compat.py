@@ -74,6 +74,8 @@ def parse_endpoint(url: object, *, allow_remote: bool = False) -> Endpoint:
         raise LabError("endpoint_url must not contain a query or fragment")
     if not _PATH.fullmatch(parts.path or ""):
         raise LabError("endpoint_url path may contain only letters, digits and . _ ~ - segments")
+    if any(segment in (".", "..") for segment in (parts.path or "").split("/")):
+        raise LabError("endpoint_url path must not contain '.' or '..' segments")
     base_path = (parts.path or "").rstrip("/")
     loopback = hostname in _LOOPBACK
     if parts.scheme == "http":

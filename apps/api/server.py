@@ -312,17 +312,13 @@ class LabHandler(BaseHTTPRequestHandler):
             domain = args.get("domain") or None
             if domain is not None and domain not in self.store.allowed_domains():
                 raise BadRequest("Unsupported domain filter.")
-            runs = [run for run in self.store.synthesis_runs(limit=50) if domain in (None, run.get("domain"))]
-            return self.json({"items": synthesis.candidates(self.store, domain), "runs": runs[:20]})
+            runs = self.store.synthesis_runs(limit=20, domain=domain)
+            return self.json({"items": synthesis.candidates(self.store, domain), "runs": runs})
 
         synth_match = re.fullmatch(r"/api/v1/discovery/synthesized/(synth-[0-9a-f]{12})", path)
         if synth_match:
             parameters(parsed.query, ())
-            found = next((item for item in synthesis.candidates(self.store) if item["id"] == synth_match.group(1)),
-                         None)
-            if found is None:
-                raise Missing("Unknown synthesized candidate")
-            return self.json(found)
+            return self.json(synthesis.candidate(self.store, synth_match.group(1)))
 
         meta_match = re.fullmatch(r"/api/v1/metadata/([a-z][a-z0-9_]{1,47})", path)
         if meta_match:
@@ -414,6 +410,11 @@ class LabHandler(BaseHTTPRequestHandler):
             return val
 
         if path == "/api/v1/domains":
+            allowed_keys = set(domains.DOMAIN_FIELDS) | {"actor", "rationale", "safety_attestation",
+                                                         "revision", "request_id"}
+            unknown = sorted(set(body) - allowed_keys)
+            if unknown:
+                raise BadRequest("Unknown domain fields: " + ", ".join(unknown))
             fields = {key: body[key] for key in domains.DOMAIN_FIELDS if key in body}
             revision = body.get("revision", 0)
             if type(revision) is not int:
@@ -425,8 +426,15 @@ class LabHandler(BaseHTTPRequestHandler):
             return self.json({**registered, "kind": "custom"}, status=201)
 
         if path == "/api/v1/settings/provider":
-            if set(body) & {"api_key", "key", "token", "secret"}:
-                raise BadRequest("Never send an API key. Set api_key_env to the name of an environment variable.")
+            allowed_keys = set(settings.FIELDS) | {"actor", "request_id", "expected_revision"}
+            unknown = sorted(set(body) - allowed_keys)
+            if unknown:
+                secret_markers = ("key", "token", "secret", "pass", "auth")
+                if any(any(marker in key.lower() for marker in secret_markers) for key in unknown):
+                    raise BadRequest(
+                        "Never send an API key or secret. Set api_key_env to the name of an environment variable."
+                    )
+                raise BadRequest("Unknown settings fields: " + ", ".join(unknown))
             updates = {key: body[key] for key in settings.FIELDS if key in body}
             expected = body.get("expected_revision")
             if expected is not None and type(expected) is not int:

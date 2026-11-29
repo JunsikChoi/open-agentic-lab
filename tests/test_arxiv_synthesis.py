@@ -70,6 +70,8 @@ class QueryAndParsingTests(unittest.TestCase):
         self.assertEqual(normalize_id("arXiv:2301.08243v3"), ("2301.08243", "v3"))
         self.assertEqual(normalize_id("2301.08243"), ("2301.08243", None))
         self.assertEqual(normalize_id("hep-th/9901001v1"), ("hep-th/9901001", "v1"))
+        self.assertEqual(normalize_id("math.GT/0309136v2"), ("math.GT/0309136", "v2"))
+        self.assertEqual(normalize_id("MATH.gt/0309136"), ("math.GT/0309136", None))
         for value in ("9999", "https://evil.example/2301.08243", "2301.08243; DROP", 12, None, "x" * 100):
             self.assertIsNone(normalize_id(value))
 
@@ -364,10 +366,32 @@ class SynthesisTests(LiveNetworkGuard):
         self.assertEqual(self.run_synthesis("busy", provider="openai_compat", exchange=slow)["status"], "succeeded")
         self.assertTrue(observed["checked"])
         past = datetime.now(UTC) - timedelta(hours=1)
-        reservation = {"request_id": "orphan", "expires_at": past.isoformat()}
+        reservation = {"request_id": "orphan", "domain": "energy_data", "expires_at": past.isoformat()}
         self.assertIsNone(self.store.reserve_synthesis("orphan", "f" * 64, reservation))
         expired = self.store.reserve_synthesis("orphan", "f" * 64, reservation)
         self.assertEqual((expired["status"], expired["error_code"]), ("failed", "reservation_expired"))
+        for key in ("finished_at", "duration_ms", "usage", "response_model", "model_mismatch",
+                    "system_fingerprint", "proposals", "rejected", "candidate_ids"):
+            self.assertIn(key, expired)
+        self.assertIn("orphan", [r["request_id"] for r in self.store.synthesis_runs(domain="energy_data")])
+        zombie = self.store.finish_synthesis("orphan", {**reservation, "status": "succeeded"}, [{
+            "id": "synth-deadbeefcafe", "domain": "energy_data", "snapshot_id": self.snapshot["snapshot_id"],
+        }])
+        self.assertEqual(zombie["error_code"], "reservation_expired")
+        self.assertNotIn("synth-deadbeefcafe", [c["id"] for c in self.store.synthesized_candidates("energy_data")])
+
+    def test_lone_surrogate_citation_fails_cleanly_and_smuggled_arxiv_queries_refused(self):
+        self.configure()
+        hostile = ScriptedExchange(chat_reply({"proposals": [proposal(["2401.00002", "\ud800"])]}, model="lab-model"))
+        run = self.run_synthesis("surrogate", provider="openai_compat", exchange=hostile)
+        self.assertEqual((run["status"], run["error_code"]), ("failed", "invalid_response"))
+        # Retrying the same request_id replays the finished failed run rather than wedging as still running.
+        self.assertEqual(self.run_synthesis("surrogate", provider="openai_compat", exchange=hostile)["error_code"],
+                         "invalid_response")
+        for smuggled in ("mal!ware", "patho'gen", "mal\u200bware"):
+            with self.subTest(query=smuggled), self.assertRaisesRegex(LabError, "out of scope"):
+                self.lookup().search("energy_data", query=smuggled)
+        self.assertEqual(arxiv._retry_delay("9999999"), arxiv.MAX_RETRY_DELAY)
 
 
 if __name__ == "__main__":

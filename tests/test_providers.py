@@ -237,6 +237,20 @@ class ProviderSettingsTests(unittest.TestCase):
         self.assertEqual(summary["provider_settings"]["endpoint_url"], "https://api.example.org:443")
         self.assertEqual(summary["llama_server"]["checked"], False)
 
+    def test_settings_replay_after_later_revision_and_path_traversal_refusal(self):
+        first = settings.save(self.store, {"max_project_calls": 20}, actor="A", request_id="r1")
+        self.assertEqual((first["revision"], first["max_project_calls"]), (1, 20))
+        second = settings.save(self.store, {"default_model": "m1"}, actor="A", request_id="r2")
+        self.assertEqual((second["revision"], second["max_project_calls"], second["default_model"]), (2, 20, "m1"))
+        replayed = settings.save(self.store, {"max_project_calls": 20}, actor="A", request_id="r1")
+        self.assertEqual((replayed["revision"], replayed["default_model"]), (1, None))
+        with self.assertRaises(LabError):
+            settings.save(self.store, {"endpoint_url": "http://127.0.0.1:8080/v1/../../admin"},
+                          actor="A", request_id="dotdot")
+        with self.assertRaises(LabError):
+            self.store.save_settings({"max_role_calls": 5}, actor="A", request_id="bigrev",
+                                     expected_revision=2**63)
+
 
 if __name__ == "__main__":
     unittest.main()

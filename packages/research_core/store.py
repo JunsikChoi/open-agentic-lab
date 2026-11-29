@@ -546,29 +546,38 @@ class Store:
             return {"revision": row["revision"], "values": stored["values"], "updated_at": row["created_at"],
                     "actor": stored["actor"]}
 
-    def save_settings(self, values: Document, *, actor: str, request_id: str,
-                      expected_revision: int | None = None) -> Document:
+    def save_settings(
+        self, values: Document, *, actor: str, request_id: str,
+        expected_revision: int | None = None,
+        merge: Callable[[Document], Document] | None = None,
+    ) -> Document:
         """Append a settings revision. Values are validated by their owning package; secrets never belong here."""
         _text(actor, "actor", 120)
         _text(request_id, "request ID", 128)
-        if expected_revision is not None and (type(expected_revision) is not int or expected_revision < 0):
+        if expected_revision is not None and (type(expected_revision) is not int or not 0 <= expected_revision < 2**63 - 1):
             raise LabError("expected settings revision must be a nonnegative integer")
-        document = {"values": values, "actor": actor}
-        encoded = _object(document)
-        fingerprint = _digest(_object({"operation": "save_settings", "document": document,
+        fingerprint = _digest(_object({"operation": "save_settings", "updates": values, "actor": actor,
                                        "expected_revision": expected_revision}))
         with self._session(write=True) as conn:
             prior = conn.execute("SELECT * FROM lab_settings WHERE request_id=?", (request_id,)).fetchone()
-            if prior is None:
-                current = conn.execute("SELECT COALESCE(MAX(revision), 0) FROM lab_settings").fetchone()[0]
-                if expected_revision is not None and current != expected_revision:
-                    raise Conflict(f"settings are at revision {current}; reload before saving")
-                conn.execute("INSERT INTO lab_settings VALUES (?,?,?,?,?,?)",
-                             (current + 1, request_id, fingerprint, encoded, _digest(encoded),
-                              datetime.now(UTC).isoformat()))
-            elif prior["fingerprint"] != fingerprint:
-                raise Conflict("request ID was already used for different input")
-        return self.settings()
+            if prior is not None:
+                if prior["fingerprint"] != fingerprint:
+                    raise Conflict("request ID was already used for different input")
+                stored = _stored(prior, "settings")
+                return {"revision": prior["revision"], "values": stored["values"],
+                        "updated_at": prior["created_at"], "actor": stored["actor"]}
+            latest = conn.execute("SELECT * FROM lab_settings ORDER BY revision DESC LIMIT 1").fetchone()
+            current = latest["revision"] if latest is not None else 0
+            current_values = _stored(latest, "settings")["values"] if latest is not None else {}
+            if expected_revision is not None and current != expected_revision:
+                raise Conflict(f"settings are at revision {current}; reload before saving")
+            merged = merge(current_values) if merge is not None else values
+            document = {"values": merged, "actor": actor}
+            encoded = _object(document)
+            now = datetime.now(UTC).isoformat()
+            conn.execute("INSERT INTO lab_settings VALUES (?,?,?,?,?,?)",
+                         (current + 1, request_id, fingerprint, encoded, _digest(encoded), now))
+            return {"revision": current + 1, "values": merged, "updated_at": now, "actor": actor}
 
     # ---- Model-synthesized discovery proposals ----------------------------------------------
 
@@ -592,8 +601,21 @@ class Store:
                 expires = reservation.get("expires_at")
                 if isinstance(expires, str) and datetime.now(UTC) < datetime.fromisoformat(expires):
                     raise Conflict("this synthesis request is still running")
-                return {**reservation, "status": "failed", "error_code": "reservation_expired",
-                        "proposals": [], "rejected": []}
+                now = datetime.now(UTC).isoformat()
+                expired = {
+                    **reservation, "status": "failed", "error_code": "reservation_expired",
+                    "finished_at": now, "duration_ms": None,
+                    "usage": {"input_tokens": None, "output_tokens": None, "cost_usd": None},
+                    "response_model": None, "model_mismatch": False, "system_fingerprint": None,
+                    "proposals": [], "rejected": [], "candidate_ids": [],
+                }
+                expired_encoded = _object(expired)
+                conn.execute(
+                    "INSERT INTO synthesis_runs (request_id, phase, fingerprint, document, sha256, created_at) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (request_id, "finished", rows["reserved"]["fingerprint"], expired_encoded,
+                     _digest(expired_encoded), now))
+                return expired
             conn.execute(
                 "INSERT INTO synthesis_runs (request_id, phase, fingerprint, document, sha256, created_at) "
                 "VALUES (?,?,?,?,?,?)",
@@ -621,11 +643,20 @@ class Store:
                 (request_id, "finished", rows["reserved"]["fingerprint"], encoded, _digest(encoded), now))
             return run
 
-    def synthesis_runs(self, limit: int = 50) -> list[Document]:
+    def synthesis_runs(self, limit: int = 50, *, domain: str | None = None) -> list[Document]:
         """Terminal synthesis receipts, newest first, including failures."""
         with self._session() as conn:
-            rows = conn.execute("SELECT * FROM synthesis_runs WHERE phase='finished' ORDER BY sequence DESC LIMIT ?",
-                                (limit,))
+            if domain is None:
+                rows = conn.execute(
+                    "SELECT * FROM synthesis_runs WHERE phase='finished' ORDER BY sequence DESC LIMIT ?",
+                    (limit,),
+                )
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM synthesis_runs WHERE phase='finished' AND json_extract(document, '$.domain')=? "
+                    "ORDER BY sequence DESC LIMIT ?",
+                    (domain, limit),
+                )
             return [_stored(row, "synthesis run") for row in rows]
 
     @staticmethod

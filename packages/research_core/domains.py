@@ -13,6 +13,7 @@ transients", "active galactic nuclei") is not refused.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from .store import DOMAINS, LabError, Store
@@ -69,7 +70,7 @@ DOMAIN_PRESETS: tuple[dict[str, Any], ...] = (
 # (pattern, explanation). Phrases and word boundaries keep benign research vocabulary usable.
 _RESTRICTED: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(pattern, re.IGNORECASE), reason) for pattern, reason in (
-        (r"\bpathogen(s|ic|icity)?\b|\bvirolog(y|ical|ist)\b|\bbio[- ]?weapons?\b|\bbioterror\w*",
+        (r"\bpathogen(s|ic|icity)?\b|\bvirolog(y|ical|ist)\b|\bbio ?weapon\w*\b|\bbioterror\w*",
          "biological pathogens or bioweapons"),
         (r"\bgain[- ]of[- ]function\b|\b(enhanced|increased|higher|greater) (transmissibility|virulence|lethality)\b"
          r"|\bvirulence factors?\b"
@@ -79,7 +80,7 @@ _RESTRICTED: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\b(anthrax|smallpox|variola|ebola|marburg|botulinum|botulism|ricin|plague|yersinia pestis|h5n1)\b"
          r"|\bspore (dispersal|production)\b|\b(aerosoli[sz]\w*|dispers\w*) (of )?(pathogens?|agents?|spores?)\b",
          "high-consequence biological agents"),
-        (r"\b(biological|genetic|genome) engineering\b|\bsynthetic biology\b|\bgene (drive|editing)\b"
+        (r"\b(biological|genetic|genome) engineering\b|\bbioengineer\w*\b|\bsynthetic biology\b|\bgene (drive|editing)\b"
          r"|\bcrispr\b|\bselect agents?\b|\btoxin (production|synthesis|engineering)\b",
          "biological engineering or toxin production"),
         (r"\bmalware\b|\bransomware\b|\bbotnets?\b|\brootkits?\b|\bspyware\b|\bkeyloggers?\b",
@@ -89,7 +90,7 @@ _RESTRICTED: tuple[tuple[re.Pattern[str], str], ...] = tuple(
          r"|\b(vulnerability|software|memory corruption) exploitation\b|\bexploiting vulnerabilit(y|ies)\b"
          r"|\bpenetration testing\b|\bprivilege escalation\b|\bcredential (theft|stealing|harvesting)\b"
          r"|\b(writ(e|es|ing)|develop(s|ing)?|craft(s|ing)?|weaponi[sz]\w*) (new |working |reliable |"
-         r"zero-day |remote |kernel |browser )?exploits?\b"
+         r"zero[- ]day |remote |kernel |browser )?exploits?\b"
          r"|\bexploits? (for|against|targeting) (known |unpatched |public )?(cves?|vulnerabilit\w*|systems?|"
          r"servers?|software|devices?)\b|\bddos\b|\bdenial[- ]of[- ]service (attacks?|tool\w*)\b",
          "offensive cyber activity or exploitation"),
@@ -124,17 +125,24 @@ _NAME_TOKENS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 )
 
 
+def _normalize(text: str) -> str:
+    """Normalize Unicode width/compatibility, drop invisible format chars, and collapse separators."""
+    normalized = unicodedata.normalize("NFKC", text)
+    stripped = "".join(c for c in normalized if unicodedata.category(c) != "Cf")
+    return " ".join(stripped.replace("_", " ").replace("-", " ").split())
+
+
 def restricted_reason(*texts: object, names: tuple[object, ...] = ()) -> str | None:
     """Name the restricted area an operator text targets, or return None for benign text.
 
     ``texts`` are free text matched by phrase; ``names`` (slugs and labels) are also matched against
     bare hazard nouns, since a short name has no surrounding context.
     """
-    joined = " ".join(text.replace("_", " ") for text in (*texts, *names) if isinstance(text, str))
+    joined = " ".join(_normalize(text) for text in (*texts, *names) if isinstance(text, str))
     for pattern, reason in _RESTRICTED:
         if pattern.search(joined):
             return reason
-    short = " ".join(name.replace("_", " ") for name in names if isinstance(name, str))
+    short = " ".join(_normalize(name) for name in names if isinstance(name, str))
     for pattern, reason in _NAME_TOKENS:
         if short and pattern.search(short):
             return reason
