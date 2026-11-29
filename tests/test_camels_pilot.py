@@ -530,3 +530,40 @@ class ReservedEvaluationTests(StudyCase):
         self.assertEqual((report["scope"], report["re_executed"], report["reserved_evaluations"]),
                          ("empirical_local_bundle", False, 1))
         self.assertIn("Reserved-basin evaluation recorded", contents["evidence_level"]["label_en"])
+
+    def test_api_reports_failed_and_succeeded_reserved_attempts(self):
+        from types import SimpleNamespace
+
+        from apps.api.server import LabHandler
+        from tests.test_dashboard import WireRequest
+
+        token = "test-csrf-token-0123456789abcdef"
+
+        def post(path, body):
+            payload = json.dumps(body).encode()
+            raw = (f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nOrigin: http://127.0.0.1:8765\r\n"
+                   f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\nX-OAL-Token: {token}"
+                   "\r\n\r\n").encode() + payload
+            wire = WireRequest(raw)
+            LabHandler(wire, ("127.0.0.1", 1000), SimpleNamespace(server_port=8765), store=self.store,
+                       csrf_token=token)
+            head, response = wire.output.getvalue().decode().split("\r\n\r\n", 1)
+            return int(head.split()[1]), json.loads(response)
+
+        self.prepare_reserved()
+        project = self.reviewed_run()
+        route = f"/api/v1/projects/{project['id']}/analyze"
+        self.evaluator.side_effect = camels_kr.PilotError("Invalid CAMELS-KR worker JSON.")
+        status, failed = post(route, {"revision": project["revision"], "actor": "test",
+                                      "method": "camels-eval-reserved", "confirm_reserved_once": True})
+        self.assertEqual((status, failed["evaluation"]["status"]), (200, "failed"))
+        self.assertIn("worker JSON", failed["evaluation"]["error"])
+        self.evaluator.side_effect = self.isolated
+        status, done = post(route, {"revision": failed["revision"], "actor": "test",
+                                    "method": "camels-eval-reserved", "confirm_reserved_once": True,
+                                    "reserved_sha256": self.reserved_sha})
+        self.assertEqual((status, done["evaluation"]["status"]), (200, "succeeded"))
+        status, refused = post(route, {"revision": done["revision"], "actor": "test",
+                                       "method": "camels-eval-reserved", "confirm_reserved_once": True})
+        self.assertEqual(status, 422)
+        self.assertIn("already evaluated", refused["error"]["message"])

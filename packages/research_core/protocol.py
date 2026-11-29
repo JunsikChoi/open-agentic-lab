@@ -123,8 +123,6 @@ def validate_claims(claims: object) -> None:
                 validate_text(record_id, "evidence record ID", 128)
             if len(set(ids)) != len(ids):
                 raise LabError(f"{key} of claim {claim['id']!r} repeats a record ID")
-        if set(claim["evidence_ids"]).intersection(claim["counter_evidence_ids"]):
-            raise LabError(f"claim {claim['id']!r} lists the same record as evidence and counter-evidence")
         # G6 traceability: a supported or qualified claim names its evidence; a contradicted claim names
         # what contradicts it. An insufficient claim may honestly have neither.
         if claim["status"] in ("supported", "qualified") and not claim["evidence_ids"]:

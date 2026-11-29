@@ -472,6 +472,9 @@ class LabHandler(BaseHTTPRequestHandler):
                         self.store, project_id, revision, request_id, actor,
                         confirm_reserved_once=True, reserved_sha256=reserved_sha256,
                     )
+                    # The project status is unchanged by a failed attempt; report the attempt itself.
+                    summary = workflow.reserved_evaluation_summary(self.store, project_id, project["revision"])
+                    project = {**project, "evaluation": summary}
                 else:
                     raise BadRequest("Supported methods are 'fixture', 'camels-run' and 'camels-eval-reserved'.")
                 return self.json(project)

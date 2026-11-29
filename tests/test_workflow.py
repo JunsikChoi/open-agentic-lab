@@ -235,11 +235,13 @@ class ClaimAndReproductionTests(JournalCase):
             self.claim(id="c4", text="Novelty is unknown.", claim_type="novelty", evidence_ids=[],
                        status="insufficient"),
         ]
+        # A mixed result may cite the same record on both sides of a qualified claim.
+        claims.append(self.claim(id="c5", text="Mixed.", status="qualified", counter_evidence_ids=[ids["analysis"]]))
         self.call(wf.submit, self.manuscript(claims))
         manuscript = wf.current_artifacts(self.records())["manuscript"]
         refs = manuscript["payload"]["claim_refs"]
         by_id = {r["id"]: r for r in self.records()}
-        self.assertEqual([r["claim_id"] for r in refs], ["c1", "c2", "c3", "c4"])
+        self.assertEqual([r["claim_id"] for r in refs], ["c1", "c2", "c3", "c4", "c5"])
         self.assertEqual(refs[1]["supports"], [{"id": i, "sha256": by_id[i]["sha256"]}
                                                for i in (ids["validation"], ids["literature"])])
         self.assertEqual(refs[1]["contradicts"], [{"id": ids["data"], "sha256": by_id[ids["data"]]["sha256"]}])
@@ -249,7 +251,7 @@ class ClaimAndReproductionTests(JournalCase):
         self.assertIn((ids["analysis"], manuscript["id"], "supports"), edges)
         self.assertIn((ids["data"], manuscript["id"], "contradicts"), edges)
         self.assertIn((ids["analysis"], manuscript["id"], "contradicts"), edges)
-        self.assertEqual([c["id"] for c in wb["claims"]], ["c1", "c2", "c3", "c4"])
+        self.assertEqual([c["id"] for c in wb["claims"]], ["c1", "c2", "c3", "c4", "c5"])
         self.assertEqual(wb["claims"][1]["evidence_records"][0]["id"], ids["validation"])
         self.assertEqual(wb["claims"][1]["evidence_records"][0]["standing"], "current_input")
         self.assertEqual(wb["claims"][1]["counter_evidence_records"][0]["kind"], "artifact")
@@ -279,7 +281,6 @@ class ClaimAndReproductionTests(JournalCase):
             "status must": [self.claim(status="proven")],
             "lists no evidence": [self.claim(evidence_ids=[])],
             "no counter_evidence": [self.claim(status="contradicted")],
-            "same record": [self.claim(counter_evidence_ids=[ids["analysis"]])],
             "repeats": [self.claim(evidence_ids=[ids["analysis"], ids["analysis"]])],
             "fields": [{**self.claim(), "confidence": 0.9}],
             "1–200": [],

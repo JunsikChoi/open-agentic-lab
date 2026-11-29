@@ -222,10 +222,8 @@ def execute(args):
     if command == "camels-eval-reserved":
         project = workflow.camels_evaluate_reserved(*operation, confirm_reserved_once=args.confirm_reserved_once,
                                                     reserved_sha256=args.reserved_sha256)
-        record = next((r for r in reversed(store.records(args.project_id))
-                       if r["kind"] == "reserved_evaluation" and r["revision"] == project["revision"]), None)
-        return {**project, "evaluation": {"id": record["id"] if record else None,
-                                          "status": record["payload"]["status"] if record else "unknown"}}
+        return {**project, "evaluation": workflow.reserved_evaluation_summary(store, args.project_id,
+                                                                               project["revision"])}
     if command == "record-reproduction":
         return workflow.record_reproduction(*operation, read_object(args.input))
     if command == "suggest":

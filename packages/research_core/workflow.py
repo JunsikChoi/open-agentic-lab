@@ -343,6 +343,15 @@ def camels_evaluate_reserved(store: Store, id: str, revision: int, request_id: s
     return store.mutate(id, revision, request_id, "camels_evaluate_reserved", params, apply)
 
 
+def reserved_evaluation_summary(store: Store, id: str, revision: int) -> dict:
+    """Identify the reserved evaluation written at a revision, so callers can report a failed attempt."""
+    record = next((r for r in reversed(store.records(id))
+                   if r["kind"] == "reserved_evaluation" and r["revision"] == revision), None)
+    return {"id": record["id"] if record else None,
+            "status": record["payload"]["status"] if record else "unknown",
+            "error": record["payload"].get("error") if record else None}
+
+
 def _lab_reserved_uses(store: Store, project_id: str, digest: str) -> list[dict]:
     """Disclose succeeded evaluations of the same reserved bytes in other projects of this lab."""
     uses = []

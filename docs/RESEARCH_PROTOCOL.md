@@ -25,7 +25,7 @@ A manuscript `claims` entry has exactly these fields: `id`, `text`, `claim_type`
 - Claim IDs are unique. A list holds 1–200 claims, and each claim cites at most 200 records per side.
 - Every cited ID resolves to a record in the same project. The kernel pins each one by ID and SHA-256 as `claim_refs` on the manuscript payload. The provenance graph draws these as `supports` and `contradicts` edges.
 - A claim may cite a literature, hypothesis, data, analysis or validation document, a succeeded run, a reproduction report or a succeeded reserved evaluation, including historical ones. It may not cite a model suggestion (a model's statement is not evidence), a gate decision (review metadata), a failed computation or another manuscript or review.
-- A `supported` or `qualified` claim lists at least one evidence ID. A `contradicted` claim lists at least one counter-evidence ID. An `insufficient` claim may list neither. One record cannot be both evidence and counter-evidence for the same claim.
+- A `supported` or `qualified` claim lists at least one evidence ID. A `contradicted` claim lists at least one counter-evidence ID. An `insufficient` claim may list neither. A record may appear on both sides of a mixed, `qualified` claim.
 
 The workbench `claims` projection normalizes the active manuscript. A manuscript without `claims` yields one entry with `source: "legacy_claim"`, its basis artifact as evidence, and `claim_type` and `status` set to `null` because the author did not choose them. Each entry carries resolved `evidence_records` and `counter_evidence_records` summaries with their current standing.
 
