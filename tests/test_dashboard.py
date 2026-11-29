@@ -261,6 +261,56 @@ class DashboardTests(unittest.TestCase):
         feed = json.loads(self.request("/api/v1/activity?limit=50")[2])
         self.assertGreaterEqual(len(feed["items"]), 10)
 
+    def test_reproduction_claims_and_reserved_routes(self):
+        pid = self.project("Verification routes")["id"]
+        report = {"reproducer": "Second lab", "analysis_record_id": "missing", "method_sha256": "a" * 64,
+                  "dataset_sha256": "b" * 64, "independent_data": True, "outcome": "reproduced",
+                  "metrics": {"mae": 1.0}, "notes": "API test"}
+        route = f"/api/v1/projects/{pid}/reproductions"
+        self.assertEqual(self.post(route, {"revision": 1, "actor": "op", "report": report}, token=None)[0], 403)
+        self.assertEqual(self.post(route, {"revision": 1, "actor": "op", "report": "x"})[0], 400)
+        status, _, body = self.post(route, {"revision": 1, "actor": "op", "report": report})
+        self.assertEqual(status, 422)
+        self.assertIn("analysis run", json.loads(body)["error"]["message"])
+        self.assertEqual(self.post(route, {"revision": 1, "actor": "op", "report": {**report, "outcome": "x"}})[0], 422)
+
+        # A synthetic walkthrough accepts a reproduction record over HTTP; its level remains DEMO.
+        demo = self.store.create_project(title="Demo", domain="energy_data", question="Q?", actor="op",
+                                         request_id="demo")
+        for stage in ("literature", "hypothesis", "data"):
+            demo = workflow.submit(self.store, demo["id"], demo["revision"], f"s-{stage}", "op",
+                                   workflow.EXAMPLE_INPUTS[stage])
+            demo = workflow.decide(self.store, demo["id"], demo["revision"], f"d-{stage}", "op", "accepted", "ok")
+        demo = workflow.fixture(self.store, demo["id"], demo["revision"], "fixture", "op")
+        run_id = self.store.records(demo["id"])[-1]["id"]
+        status, _, body = self.post(f"/api/v1/projects/{demo['id']}/reproductions", {
+            "revision": demo["revision"], "actor": "op", "request_id": "repro-1",
+            "report": {**report, "analysis_record_id": run_id}})
+        self.assertEqual(status, 201)
+        stale = self.post(f"/api/v1/projects/{demo['id']}/reproductions", {
+            "revision": demo["revision"], "actor": "op", "report": {**report, "analysis_record_id": run_id}})
+        self.assertEqual(stale[0], 409)
+        wb = json.loads(self.request(f"/api/v1/projects/{demo['id']}/workbench")[2])
+        self.assertEqual(wb["evidence"]["level"], "DEMO")
+        self.assertEqual(wb["reproductions"][0]["analysis_record_id"], run_id)
+        self.assertEqual(wb["claims"], [])
+        self.assertEqual(wb["reserved_evaluations"], [])
+        self.assertIsNone(wb["reserved_evaluation_action"])
+        self.assertIn("G1–G7", wb["export"]["reason"])
+
+        hydro = json.loads(self.request(f"/api/v1/projects/{pid}/workbench")[2])
+        self.assertFalse(hydro["reserved_evaluation_action"]["eligible"])
+        analyze = f"/api/v1/projects/{pid}/analyze"
+        for body, code in (({"method": "camels-eval-reserved"}, 400),
+                           ({"method": "camels-eval-reserved", "confirm_reserved_once": "true"}, 400),
+                           ({"method": "camels-eval-reserved", "confirm_reserved_once": True,
+                             "reserved_sha256": 7}, 400),
+                           ({"method": "camels-eval-reserved", "confirm_reserved_once": True}, 422),
+                           ({"method": "unknown"}, 400)):
+            with self.subTest(body=body):
+                self.assertEqual(self.post(analyze, {"revision": 1, "actor": "op", **body})[0], code)
+        self.assertEqual(len(self.store.records(pid)), 1)
+
     def test_discovery_enriched_triage_and_accept_via_api(self):
         res = json.loads(self.request("/api/v1/discovery?enriched=1&q=%EC%9C%A0%EC%97%AD")[2])
         self.assertGreaterEqual(len(res["items"]), 1)
