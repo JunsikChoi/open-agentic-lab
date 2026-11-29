@@ -50,10 +50,15 @@ class _LookupFailure(Exception):
         self.delay = delay
 
 
-def _query(domain: str) -> str:
-    if not isinstance(domain, str) or domain not in QUERIES:
-        raise LabError("choose a reviewed metadata search domain")
-    return QUERIES[domain]
+def _query(domain: str, store: Store | None = None) -> str:
+    """The fixed public phrase of a built-in domain, or a registered custom domain's default query."""
+    if isinstance(domain, str) and domain in QUERIES:
+        return QUERIES[domain]
+    if store is not None and isinstance(domain, str):
+        custom = next((item for item in store.custom_domains() if item["id"] == domain), None)
+        if custom is not None:
+            return custom["default_query"]
+    raise LabError("choose a reviewed metadata search domain")
 
 
 def _retry_delay(value: str | None) -> int:
@@ -69,8 +74,8 @@ def _retry_delay(value: str | None) -> int:
         return fallback
 
 
-def _fetch(domain: str) -> bytes:
-    params = urlencode({"query.bibliographic": _query(domain), "rows": _ROWS, "select": "DOI,title,published"})
+def _fetch(query: str) -> bytes:
+    params = urlencode({"query.bibliographic": query, "rows": _ROWS, "select": "DOI,title,published"})
     headers = {"Accept": "application/json", "Accept-Encoding": "identity", "User-Agent": "OpenAgenticLab/0.1"}
     # Direct TLS connection with system trust, no redirects, local proxy settings or credentials.
     with closing(http.client.HTTPSConnection(_HOST, timeout=5)) as conn:
@@ -181,6 +186,7 @@ class MetadataLookup:
     """Small versioned private cache. Only refresh() initiates a network read."""
 
     def __init__(self, store: Store):
+        self._store = store
         self._path: Path = store.directory / "crossref-v1.sqlite3"
 
     @contextmanager
@@ -219,12 +225,12 @@ class MetadataLookup:
 
     def cached(self, domain: str) -> dict:
         """Return the last successful snapshot, freshness and last attempt, without a network call."""
-        _query(domain)
+        query = _query(domain, self._store)
         with self._connection(write=False) as conn:
-            return self._summary(conn, domain)
+            return self._summary(conn, domain, query)
 
     @staticmethod
-    def _summary(conn: sqlite3.Connection | None, domain: str) -> dict:
+    def _summary(conn: sqlite3.Connection | None, domain: str, requested: str) -> dict:
         success = latest = next_refresh = None
         if conn is not None:
             success = conn.execute("SELECT * FROM attempts WHERE domain=? AND error IS NULL ORDER BY revision DESC LIMIT 1",
@@ -234,12 +240,12 @@ class MetadataLookup:
             next_refresh = conn.execute("SELECT MAX(retry_at) FROM attempts").fetchone()[0]
         status = "empty"
         if success:
-            stale = latest["error"] or success["query"] != _query(domain) or time.time() - success["finished"] >= _STALE_AFTER
+            stale = latest["error"] or success["query"] != requested or time.time() - success["finished"] >= _STALE_AFTER
             status = "stale" if stale else "fresh"
         elif latest:
             status = "unavailable"
-        return {"source": "Crossref", "domain": domain, "query": success["query"] if success else _query(domain),
-                "requested_query": _query(domain), "status": status,
+        return {"source": "Crossref", "domain": domain, "query": success["query"] if success else requested,
+                "requested_query": requested, "status": status,
                 "snapshot_revision": success["revision"] if success else None,
                 "fetched_at": _stamp(success["finished"]) if success else None,
                 "items": json.loads(success["items"]) if success else [],
@@ -251,7 +257,7 @@ class MetadataLookup:
 
     def refresh(self, domain: str) -> dict:
         """Fetch a single fixed page on operator request. Persist failures and never auto-retry."""
-        query = _query(domain)
+        query = _query(domain, self._store)
         with self._connection(write=True) as conn:
             retry_at = conn.execute("SELECT MAX(retry_at) FROM attempts").fetchone()[0]
             if retry_at is not None and time.time() < retry_at:
@@ -259,7 +265,7 @@ class MetadataLookup:
             error = digest = encoded = skipped = None
             delay = _COOLDOWN
             try:
-                raw = _fetch(domain)
+                raw = _fetch(query)
                 items, skipped = _items(raw)
                 encoded = json.dumps(items, ensure_ascii=False, separators=(",", ":"))
                 digest = hashlib.sha256(raw).hexdigest()
@@ -273,11 +279,11 @@ class MetadataLookup:
             retry_at = min(_MAX_TIMESTAMP, finished + delay)
             conn.execute("""INSERT INTO attempts (domain,query,finished,retry_at,error,response_sha256,items,skipped)
                             VALUES (?,?,?,?,?,?,?,?)""", (domain, query, finished, retry_at, error, digest, encoded, skipped))
-            return self._summary(conn, domain)
+            return self._summary(conn, domain, query)
 
     def snapshot(self, domain: str, revision: int) -> dict:
         """Inspect the normalized bibliographic metadata as seen in one successful revision."""
-        _query(domain)
+        _query(domain, self._store)
         if type(revision) is not int or not 1 <= revision < 2**63:
             raise LabError("metadata revision must be a positive integer")
         with self._connection(write=False) as conn:

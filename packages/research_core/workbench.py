@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import http.client
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -10,33 +9,30 @@ from typing import Any
 from packages.discovery import candidates
 from packages.discovery.catalogue import CRITERIA, REVIEW_CHECKS
 from packages.discovery.translations import brief_text
-from packages.providers import MAX_PROJECT_CALLS, MAX_ROLE_CALLS, MAX_SUGGESTION_CHARS, _authorize_attempt
+from packages.providers import MAX_SUGGESTION_CHARS, _authorize_attempt, openai_compat, settings
 from packages.providers.adapters import ROLES
-from packages.research_core import camels_pilot, evidence, workflow
+from packages.research_core import camels_pilot, domains, evidence, workflow
 from packages.research_core.protocol import ARTIFACT_KINDS, EXAMPLE_INPUTS, OUTCOMES, STAGES
-from packages.research_core.store import DOMAINS, SCHEMA_VERSION, LabError, Store
+from packages.research_core.store import SCHEMA_VERSION, LabError, Store
 from packages.research_core.workspace import analysis_stage_action, workspace_snapshot
 from workers import camels_kr
 
 
-def lab_summary(store: Store, *, check_llama: bool = False) -> dict[str, Any]:
-    """Return operational status, supported domains, role catalog and budget limits."""
-    llama_status: dict[str, Any] = {"checked": False, "reachable": None, "endpoint": "http://127.0.0.1:8080"}
+def lab_summary(store: Store, *, check_llama: bool = False,
+                exchange: openai_compat.Exchange | None = None) -> dict[str, Any]:
+    """Return operational status, supported domains, role catalog, provider settings and budget limits.
+
+    ``check_llama`` probes the configured provider endpoint with one credential-free GET of its model
+    listing, and only when that endpoint is on loopback.
+    """
+    config = settings.effective(store)
+    endpoint = openai_compat.parse_endpoint(config["endpoint_url"], allow_remote=config["allow_remote"])
+    llama_status: dict[str, Any] = {"checked": False, "reachable": None, "endpoint": endpoint.url,
+                                    "remote": endpoint.remote, "models": []}
     if check_llama:
-        llama_status["checked"] = True
-        conn = None
-        try:
-            conn = http.client.HTTPConnection("127.0.0.1", 8080, timeout=0.6)
-            conn.request("GET", "/health")
-            resp = conn.getresponse()
-            resp.read(1024)
-            llama_status["reachable"] = resp.status == 200
-            llama_status["http_status"] = resp.status
-        except (OSError, http.client.HTTPException):
-            llama_status["reachable"] = False
-        finally:
-            if conn is not None:
-                conn.close()
+        llama_status = openai_compat.probe(endpoint, exchange=exchange or openai_compat.http_exchange)
+        if llama_status["reachable"]:
+            llama_status["http_status"] = 200
 
     return {
         "name": "Open Agentic Lab",
@@ -44,7 +40,8 @@ def lab_summary(store: Store, *, check_llama: bool = False) -> dict[str, Any]:
         "api_version": 1,
         "schema_version": SCHEMA_VERSION,
         "data_dir": str(store.directory),
-        "domains": list(DOMAINS),
+        "domains": list(store.allowed_domains()),
+        "domain_registry": domains.registry(store),
         "stages": list(STAGES),
         "outcomes": list(OUTCOMES),
         "review_checks": list(REVIEW_CHECKS),
@@ -60,16 +57,24 @@ def lab_summary(store: Store, *, check_llama: bool = False) -> dict[str, Any]:
             for role_id, role in ROLES.items()
         ],
         "quotas": {
-            "max_project_calls": MAX_PROJECT_CALLS,
-            "max_role_calls": MAX_ROLE_CALLS,
+            "max_project_calls": config["max_project_calls"],
+            "max_role_calls": config["max_role_calls"],
             "max_suggestion_chars": MAX_SUGGESTION_CHARS,
         },
+        "provider_settings": config,
         "llama_server": llama_status,
     }
 
 
 def enriched_candidates(store: Store, *, query: str = "", domain: str | None = None) -> list[dict[str, Any]]:
-    """Return versioned public candidates with KO/EN copy and private triage history."""
+    """Return versioned public candidates with KO/EN copy and private triage history.
+
+    The bundled catalogue covers only built-in domains; a registered custom domain has no public briefs.
+    """
+    if domain is not None and domain not in domains.DOMAINS:
+        if domain not in store.allowed_domains():
+            raise LabError("Unknown research domain")
+        return []
     all_items = candidates(domain=domain)
     needle = query.strip().casefold()
     results: list[dict[str, Any]] = []
@@ -151,8 +156,9 @@ def evidence_level(active: dict, accepted: dict, records: list[dict] | tuple = (
     return evidence.evidence_level(active, accepted, records)
 
 
-def provider_accounting(records: list[dict]) -> dict[str, Any]:
+def provider_accounting(records: list[dict], limits: tuple[int, int] | None = None) -> dict[str, Any]:
     """Compute truthful provider call counts and fee totals without fabricating costs."""
+    max_project, max_role = limits or settings._limit_defaults()
     receipts_by_req = {r["payload"]["request_id"]: r["payload"] for r in records if r["kind"] == "provider_run"}
     receipts_by_res = {
         r["payload"]["reservation_id"]: r
@@ -180,9 +186,9 @@ def provider_accounting(records: list[dict]) -> dict[str, Any]:
     cost_known = not outstanding and bool(fees) and all(type(fee) in (int, float) for fee in fees)
     return {
         "total_calls": len(attempts),
-        "max_project_calls": MAX_PROJECT_CALLS,
+        "max_project_calls": max_project,
         "by_role": by_role,
-        "max_role_calls": MAX_ROLE_CALLS,
+        "max_role_calls": max_role,
         "outstanding_reservations": outstanding,
         "cost_known": cost_known,
         "total_cost_usd": sum(fees) if cost_known else None,
@@ -301,9 +307,11 @@ def build_provenance_graph(records: list[dict], standings: dict[str, str]) -> di
     return {"nodes": nodes, "edges": edges}
 
 
-def _eligible_role(project: dict, accepted: dict, records: list[dict], accounting: dict) -> dict[str, Any] | None:
-    if project["domain"] not in DOMAINS or project["status"] not in ("draft", "review_pending", "changes_requested"):
+def _eligible_role(project: dict, accepted: dict, records: list[dict], accounting: dict,
+                   allowed: tuple[str, ...] = domains.DOMAINS) -> dict[str, Any] | None:
+    if project["domain"] not in allowed or project["status"] not in ("draft", "review_pending", "changes_requested"):
         return None
+    limits = (accounting["max_project_calls"], accounting["max_role_calls"])
     for role_id, route in ROLES.items():
         evidence = accepted.get(route.input_stage)
         if route.stage != project["stage"] or not evidence or evidence["kind"] != "artifact":
@@ -331,7 +339,7 @@ def _eligible_role(project: dict, accepted: dict, records: list[dict], accountin
             retry_of = latest["id"]
 
         try:
-            _authorize_attempt(records, role_id, inputs, retry_of)
+            _authorize_attempt(records, role_id, inputs, retry_of, limits)
         except LabError as exc:
             can_invoke = False
             blocked_reason = str(exc)
@@ -346,8 +354,8 @@ def _eligible_role(project: dict, accepted: dict, records: list[dict], accountin
             "can_invoke": can_invoke,
             "blocked_reason": blocked_reason,
             "retry_of": retry_of,
-            "remaining_role_calls": max(0, MAX_ROLE_CALLS - accounting["by_role"].get(role_id, 0)),
-            "remaining_project_calls": max(0, MAX_PROJECT_CALLS - accounting["total_calls"]),
+            "remaining_role_calls": max(0, limits[1] - accounting["by_role"].get(role_id, 0)),
+            "remaining_project_calls": max(0, limits[0] - accounting["total_calls"]),
         }
     return None
 
@@ -516,7 +524,7 @@ def project_workbench(store: Store, project_id: str) -> dict[str, Any]:
     accepted = workflow.accepted_inputs(records)
     standings = record_standings(project, records, active, accepted)
     level = evidence_level(active, accepted, records)
-    accounting = provider_accounting(records)
+    accounting = provider_accounting(records, settings.limits(store))
     stage_index = STAGES.index(project["stage"])
 
     stages = []
@@ -573,7 +581,7 @@ def project_workbench(store: Store, project_id: str) -> dict[str, Any]:
             "methods": _eligible_analysis_methods(store, project, accepted),
         },
         "export": export_state,
-        "available_role": _eligible_role(project, accepted, records, accounting),
+        "available_role": _eligible_role(project, accepted, records, accounting, store.allowed_domains()),
         "templates": _stage_templates(project, project["stage"]),
         "records": enriched_records,
         "graph": build_provenance_graph(records, standings),

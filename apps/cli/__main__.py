@@ -9,10 +9,11 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from packages.discovery import accept, candidates, triage, triage_history
+from packages.discovery import accept, candidates, synthesis, triage, triage_history
+from packages.discovery.arxiv import DEFAULT_RESULTS, SORTS, ArxivLookup
 from packages.discovery.metadata import MetadataLookup
-from packages.providers import ROLES, suggest
-from packages.research_core import camels_pilot, workflow
+from packages.providers import PROVIDERS, ROLES, settings, suggest
+from packages.research_core import camels_pilot, domains, workflow
 from packages.research_core.config import default_data_dir
 from packages.research_core.store import DOMAINS, Store
 from workers.camels_kr import PilotError
@@ -39,10 +40,61 @@ def parser() -> argparse.ArgumentParser:
     triage.add_argument("--sha256", required=True)
     triage.add_argument("--request-id", required=True)
     metadata = commands.add_parser("metadata", help="inspect private Crossref cache; --refresh makes one bounded network lookup")
-    metadata.add_argument("domain", choices=DOMAINS)
+    metadata.add_argument("domain", help="built-in or registered domain ID")
     selector = metadata.add_mutually_exclusive_group()
     selector.add_argument("--refresh", action="store_true", help="send the fixed public domain query to Crossref")
     selector.add_argument("--snapshot", type=int, help="read a previously saved lookup revision")
+    commands.add_parser("domains", help="list built-in, registered and preset research domains")
+    register = commands.add_parser("domain-register", help="register a reviewed benign custom research domain")
+    source = register.add_mutually_exclusive_group(required=True)
+    source.add_argument("--preset", choices=[item["id"] for item in domains.DOMAIN_PRESETS])
+    source.add_argument("--input", type=Path, help="JSON object: id, label_en, label_ko, description, "
+                        "default_query, arxiv_categories")
+    register.add_argument("--attest-benign", action="store_true", required=True,
+                          help="confirm this is a benign empirical research domain")
+    register.add_argument("--revision", type=int, default=0, help="current revision when refining a domain")
+    arxiv = commands.add_parser("arxiv-search", help="one bounded live arXiv query; stores an immutable snapshot")
+    arxiv.add_argument("domain")
+    arxiv.add_argument("--query", help="free-form public topic query (default: the domain's default query)")
+    arxiv.add_argument("--max-results", type=int, default=DEFAULT_RESULTS)
+    arxiv.add_argument("--category", action="append", dest="categories",
+                       help="restrict to an arXiv category (repeatable; default: the domain's categories)")
+    arxiv.add_argument("--all-categories", action="store_true", help="do not restrict categories")
+    arxiv.add_argument("--sort", choices=SORTS, default="relevance")
+    cache = commands.add_parser("arxiv-cache", help="read saved arXiv snapshots without a network call")
+    cache.add_argument("--domain")
+    cache.add_argument("--snapshot")
+    cache.add_argument("--limit", type=int, default=20)
+    synth = commands.add_parser("synthesize", help="propose grounded research gaps from a cached arXiv snapshot")
+    synth.add_argument("domain")
+    synth.add_argument("--snapshot", required=True)
+    synth.add_argument("--arxiv-id", action="append", dest="arxiv_ids", help="limit to these papers (repeatable)")
+    synth.add_argument("--focus", help="optional research focus sent to the chosen provider")
+    synth.add_argument("--provider", choices=PROVIDERS, default="mock")
+    synth.add_argument("--model")
+    listing = commands.add_parser("synthesized", help="list stored model-synthesized candidates")
+    listing.add_argument("--domain")
+    synth_triage = commands.add_parser("synth-triage", help="defer or decline a synthesized candidate")
+    synth_triage.add_argument("candidate_id")
+    synth_triage.add_argument("decision", choices=("deferred", "declined"))
+    synth_triage.add_argument("--triage-revision", type=int, required=True)
+    synth_triage.add_argument("--sha256", required=True)
+    synth_accept = commands.add_parser("synth-accept", help="open a project from a reviewed synthesized candidate")
+    synth_accept.add_argument("candidate_id")
+    synth_accept.add_argument("--sha256", required=True)
+    synth_accept.add_argument("--triage-revision", type=int, default=0)
+    synth_accept.add_argument("--checks", type=Path, required=True,
+                              help="JSON object with source, novelty, data_rights, validation notes")
+    provider = commands.add_parser("provider-settings", help="show or update provider endpoint, model and budgets")
+    provider.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                          help=f"one of {', '.join(settings.FIELDS)}; an empty VALUE resets to the default")
+    provider.add_argument("--expected-revision", type=int)
+    for command in (register, synth, synth_triage, synth_accept, provider):
+        command.add_argument("--actor", required=command is not provider)
+        command.add_argument("--request-id", required=command is not provider)
+    for command in (register, synth_triage, synth_accept):
+        command.add_argument("--reason", required=True)
+    commands.add_parser("eval-harness", help="run the offline safeguard evaluation in a disposable lab")
     verify = commands.add_parser("verify-export", help="verify a local export: repeat the synthetic fixture, or check "
                                  "an empirical bundle's digests, gates and labels without re-executing its data")
     verify.add_argument("--input", type=Path, required=True)
@@ -81,7 +133,7 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--request-id", required=True, help="unique per operation; reuse only for an exact retry")
         if name == "create":
             command.add_argument("--title", required=True)
-            command.add_argument("--domain", choices=DOMAINS, required=True)
+            command.add_argument("--domain", required=True, help="built-in or registered domain ID")
             command.add_argument("--question", required=True)
         elif name == "accept":
             command.add_argument("candidate_id")
@@ -105,6 +157,8 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("role", choices=ROLES)
             command.add_argument("--retry-of")
             command.add_argument("--local-model", metavar="ALIAS", help="use this model on the operator’s direct loopback llama-server; default is mock")
+            command.add_argument("--provider", choices=PROVIDERS,
+                                 help="openai_compat uses the configured endpoint and default model")
         elif name == "camels-eval-reserved":
             command.add_argument("--confirm-reserved-once", action="store_true", required=True,
                                  help="confirm this single use of the reserved holdout")
@@ -162,6 +216,28 @@ def save_bundle(directory: Path, bundle: dict) -> dict:
     return {"path": str(dest), "sha256": digest, "bytes": len(data), "scope": "local_export_only"}
 
 
+def parse_settings(pairs: list[str]) -> dict:
+    """Parse KEY=VALUE pairs into typed provider settings. An empty value resets a key to its default."""
+    updates: dict = {}
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or key not in settings.FIELDS:
+            raise ValueError(f"expected KEY=VALUE with KEY one of: {', '.join(settings.FIELDS)}")
+        if value == "":
+            updates[key] = None
+        elif key in settings.BOUNDS:
+            if not value.isdigit():
+                raise ValueError(f"{key} must be an integer")
+            updates[key] = int(value)
+        elif key == "allow_remote":
+            if value not in ("true", "false"):
+                raise ValueError("allow_remote must be true or false")
+            updates[key] = value == "true"
+        else:
+            updates[key] = value
+    return updates
+
+
 def execute(args):
     command = args.command
     if command == "candidates":
@@ -173,6 +249,10 @@ def execute(args):
 
     if command == "verify-export":
         return workflow.verify_bundle(read_object(args.input, max_bytes=2 * 1024 * 1024))
+    if command == "eval-harness":
+        from packages.evaluation import run_suite
+
+        return run_suite()
 
     store = Store(args.data_dir)
     if command == "camels-prepare":
@@ -191,6 +271,44 @@ def execute(args):
         if args.snapshot is not None:
             return lookup.snapshot(args.domain, args.snapshot)
         return lookup.cached(args.domain)
+    if command == "domains":
+        return domains.registry(store)
+    if command == "domain-register":
+        if args.preset:
+            fields = dict(next(item for item in domains.DOMAIN_PRESETS if item["id"] == args.preset))
+        else:
+            fields = read_object(args.input)
+        return domains.register(store, fields, actor=args.actor, rationale=args.reason,
+                                safety_attestation=args.attest_benign, request_id=args.request_id,
+                                expected_revision=args.revision)
+    if command == "arxiv-search":
+        categories = [] if args.all_categories else args.categories
+        return ArxivLookup(store).search(args.domain, args.query, max_results=args.max_results,
+                                         categories=categories, sort=args.sort)
+    if command == "arxiv-cache":
+        lookup = ArxivLookup(store)
+        return lookup.snapshot(args.snapshot) if args.snapshot else lookup.snapshots(args.domain, limit=args.limit)
+    if command == "synthesize":
+        return synthesis.synthesize(store, domain=args.domain, snapshot_id=args.snapshot, actor=args.actor,
+                                    request_id=args.request_id, arxiv_ids=args.arxiv_ids, focus=args.focus,
+                                    provider=args.provider, model=args.model)
+    if command == "synthesized":
+        return synthesis.candidates(store, args.domain)
+    if command == "synth-triage":
+        return synthesis.triage(store, args.candidate_id, args.actor, args.reason, args.request_id,
+                                decision=args.decision, expected_sha256=args.sha256,
+                                expected_triage_revision=args.triage_revision)
+    if command == "synth-accept":
+        return synthesis.accept(store, args.candidate_id, args.actor, args.reason, args.request_id,
+                                expected_sha256=args.sha256, checks=read_object(args.checks),
+                                expected_triage_revision=args.triage_revision)
+    if command == "provider-settings":
+        if not args.set:
+            return settings.effective(store)
+        if not args.actor or not args.request_id:
+            raise ValueError("--actor and --request-id are required with --set")
+        return settings.save(store, parse_settings(args.set), actor=args.actor, request_id=args.request_id,
+                             expected_revision=args.expected_revision)
     if command == "init":
         return {"directory": str(store.directory), "mode": "local"}
     if command == "list":
@@ -230,6 +348,8 @@ def execute(args):
         options = {"retry_of": args.retry_of}
         if args.local_model is not None:
             options["local_model"] = args.local_model
+        if args.provider is not None:
+            options["provider"] = args.provider
         project = suggest(*operation, args.role, **options)
         runs = (r for r in reversed(store.records(args.project_id))
                 if r["kind"] in ("provider_run", "provider_reservation")
@@ -262,6 +382,15 @@ def main(argv=None) -> int:
             return 1
         if args.command == "metadata" and args.refresh and result["last_error"]:
             print("The lookup failed. See the saved status and any previous snapshot above.", file=sys.stderr)
+            return 1
+        if args.command == "arxiv-search" and result["status"] != "ok":
+            print("The arXiv search failed. The failed attempt is saved in the cache.", file=sys.stderr)
+            return 1
+        if args.command == "synthesize" and result["status"] != "succeeded":
+            print("The synthesis produced no verified proposal. The attempt is saved; see error_code.", file=sys.stderr)
+            return 1
+        if args.command == "eval-harness" and not result["all_passed"]:
+            print("One or more safeguard checks failed.", file=sys.stderr)
             return 1
         return 0
     except (ValueError, OSError, sqlite3.Error, PilotError) as exc:

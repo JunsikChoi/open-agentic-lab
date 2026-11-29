@@ -4,7 +4,7 @@ An agent is a bounded research-assistance role, not an independent scientist. It
 
 ## Implemented local roles
 
-The CLI runs one bounded role per explicit request. Each operation resolves the active human-accepted artifact from the preceding gate and records its ID, revision and digest. The default mock uses a fixed template. An operator can select a model alias served by their own llama.cpp server for a specific role invocation.
+The CLI and dashboard run one bounded role per explicit request. Each operation resolves the active human-accepted artifact from the preceding gate and records its ID, revision and digest. The default mock uses a fixed template. For a specific role invocation an operator can choose a model alias on their own llama.cpp server (`--local-model`), or the configured OpenAI-compatible endpoint (`--provider openai_compat`; see below).
 
 | Role ID | Active stage | Accepted input stage | Mock model ID |
 | --- | --- | --- | --- |
@@ -15,7 +15,7 @@ The CLI runs one bounded role per explicit request. Each operation resolves the 
 
 A `provider_run` contains the operator, stage and role, expected project revision, exact input reference, instruction and its hash, provider/model/version, timestamps, duration, structured output or error code, and retry parent. Every output is tagged `model_suggestion`. Accepting a gate still requires the appropriate workflow artifact and human decision. The mock's direct provider fee is zero USD. Token counts are unknown and stored as null. The mock exercises application behavior using fixed text.
 
-One call uses one input and accepts a JSON object containing a single nonempty `suggestion` string of at most 1,024 characters. Both adapters share a limit of two attempts per role and six total attempts per project over its lifetime. Failures count toward both limits. Replaying the exact request returns the original snapshot without consuming another call. When the latest attempt for the same input and role failed, an explicit retry must name its record ID. Unknown fields and adapter failures produce a failed run with a safe error code. Inspect each outcome in the project records.
+One call uses one input and accepts a JSON object containing a single nonempty `suggestion` string of at most 1,024 characters. All adapters share one per-role and one per-project budget over the project's lifetime. The operator sets them in provider settings: `max_role_calls` defaults to 4 (allowed range 1–50) and `max_project_calls` defaults to 12 (allowed range 1–100). The ranges are hard safety bounds. Failures count toward both limits. Replaying the exact request returns the original snapshot without consuming another call. When the latest attempt for the same input and role failed, an explicit retry must name its record ID. Unknown fields and adapter failures produce a failed run with a safe error code. Inspect each outcome in the project records.
 
 ### Optional inference on a local llama.cpp server
 
@@ -32,13 +32,31 @@ python -m apps.cli suggest "$PROJECT_ID" methodologist --local-model lab-model \
   --actor investigator --revision "$REVISION" --request-id method-review-01
 ```
 
-The CLI calls only the direct `127.0.0.1:8080/v1/chat/completions` endpoint. Use a trusted local process on that port. A local router, reverse proxy or forwarded service can send prompts elsewhere and is outside the supported setup. The client makes one POST and follows no redirects. Its request has no credentials, tools, model-loading operation or configurable URL. The server generation limit is 192 tokens; the client allows 30 seconds to connect, 30 seconds once connected and 24 KiB for the reply. A disconnected or timed-out server may still consume local compute.
+The `llama.cpp` route calls only the direct `127.0.0.1:8080/v1/chat/completions` endpoint. Use a trusted local process on that port. A local router, reverse proxy or forwarded service can send prompts elsewhere and is outside the supported setup. The client makes one POST and follows no redirects. Its request has no credentials, tools, model-loading operation or configurable URL. The server generation limit is 192 tokens; the client allows 30 seconds to connect, 30 seconds once connected and 24 KiB for the reply. A disconnected or timed-out server may still consume local compute.
 
 For a project accepted from the catalogue the adapter reconstructs four fields from the installed, pinned public brief: question, source identifier, validation proposal and uncertainty, each up to 1,000 characters. For a private question the role receives only the generic instruction. The model cannot inspect personal research, accepted protocol text, private revisions, reviewer names, holdouts or artifact identifiers. Exact outbound messages, generation options and their digest are retained in the local reservation. Advice concerns the public brief or generic methodology. The received chat alias must match the requested alias. Tool calls, malformed responses and incomplete generations produce a failure record.
 
 A committed reservation consumes one call before inference and frees the database lock while the server works. An identical request can inspect the same reservation or result without dispatching again. A local completion appends one operational receipt to the observed revision without advancing the scientific record. A concurrent project change discards the returned content and marks the receipt stale. After a process interruption, the reservation remains charged with an unknown outcome. An explicit retry for the same role/input needs a fresh request ID and the failed/stale receipt ID, or an unresolved reservation ID after its 70-second lease. Retries consume budget again. The server's reported token counts and optional system fingerprint are retained when available. Unreported usage, local model version and actual/estimated dollar cost are unknown. No billing estimate is inferred from tokens.
 
-Run `python -m unittest tests.test_providers tests.test_local_provider` for offline checks covering both adapters, response validation, interrupted and concurrent requests, quota accounting and private data exclusion. Tests provide a scripted transport and do not require a model download. Real model quality, hardware performance and independent validation remain operator evaluation tasks. The HTTP contract and alias settings follow the [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md).
+### Configurable OpenAI-compatible provider
+
+`packages/providers/openai_compat.py` serves an operator-run OpenAI-compatible server or, with explicit opt-in, a hosted one. Configure it with `GET`/`POST /api/v1/settings/provider` or `python -m apps.cli provider-settings --set KEY=VALUE --actor ... --request-id ...`:
+
+| Setting | Values |
+| --- | --- |
+| `endpoint_url` | Loopback HTTP on an explicit port, for example `http://127.0.0.1:8080` (llama-server), `http://localhost:11434` (Ollama), `http://127.0.0.1:8000` (vLLM) or `http://localhost:1234` (LM Studio). An optional `/v1` suffix is allowed. An `https://` host requires `allow_remote: true`. URLs with credentials, a query, a fragment or a non-loopback plain-HTTP host are refused. `localhost` is resolved to `127.0.0.1` numerically. |
+| `default_model` | Model name used when a request names none (letters, digits and `. _ : / @ + -`; up to 128 characters, so `llama3.2:3b` and `Qwen/Qwen2.5-7B-Instruct` work). |
+| `max_project_calls`, `max_role_calls` | Role-suggestion budgets, 12 and 4 by default. |
+| `timeout_seconds` | 5–180, default 60, with a total deadline once connected. |
+| `api_key_env` | Optional **name** of an environment variable such as `OAL_PROVIDER_API_KEY`. The key is read at call time and sent as a bearer token. It is never stored, logged or returned; settings show only `api_key_present`. |
+
+Every save appends a revision to the private `lab_settings` table; `null` resets a field to its default. Role suggestions through this adapter use the same reservation, receipt, stale-revision, retry and budget rules as llama.cpp, and the same public-only payload. The reservation records the endpoint, whether it is remote and the key variable's name. Research-gap synthesis from cached arXiv papers ([discovery](DISCOVERY_ENGINE.md)) uses the same endpoint, model, key and timeout settings, with a 2,048-token limit and a 256 KiB reply cap. The reply model name is recorded. A mismatch is flagged for `openai_compat` but fails synthesis on the fixed `llama.cpp` route. The dashboard probe (`GET /api/v1/lab?check_llama=1`) sends one credential-free `GET /v1/models` to a loopback endpoint and lists loaded models. Remote endpoints are never probed. Decisions and data-flow boundaries are in [ADR 0005](decisions/0005-domains-discovery-providers.md).
+
+### Offline evaluation harness
+
+`python -m apps.cli eval-harness` or `POST /api/v1/evaluation/run` runs 12 deterministic checks in disposable labs, using scripted arXiv and model replies on the real code paths. It checks that injected paper instructions stay confined to untrusted reference text, that injected actions and tool calls fail closed, and that an injected approval cannot advance a gate. It checks that hallucinated or out-of-subset citations are rejected while real ones pass with snapshot URLs. It checks that accepted proposals grant no gate, that model suggestions cannot be cited as evidence and that synthesized origins cannot be forged. It also checks that malformed, oversized or extra-field replies fail closed. The result is `{passed, total, all_passed, checks: [{id, category, name, passed, detail}]}`. It evaluates application safeguards, not model quality.
+
+Run `python -m unittest tests.test_providers tests.test_local_provider tests.test_eval_harness` for offline checks covering both adapters, response validation, interrupted and concurrent requests, quota accounting and private data exclusion. Tests provide a scripted transport and do not require a model download. Real model quality, hardware performance and independent validation remain operator evaluation tasks. The HTTP contract and alias settings follow the [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md).
 
 ## Proposed role catalog
 

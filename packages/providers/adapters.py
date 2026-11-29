@@ -65,3 +65,16 @@ class MockProvider:
     def suggest(self, request: RoleRequest) -> dict[str, str]:
         label = f"{request.input_ref.id} (revision {request.input_ref.revision})"
         return {"suggestion": f"Review {label}. {request.instruction}"}
+
+
+class LocalInferenceError(Exception):
+    """Safe inference error code for the journal; never carries response text or credentials."""
+
+
+@dataclass(frozen=True)
+class Completion:
+    output: object
+    input_tokens: int | None
+    output_tokens: int | None
+    fingerprint: str | None
+    response_model: str | None = None
