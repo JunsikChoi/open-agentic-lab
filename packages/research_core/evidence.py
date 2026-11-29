@@ -11,6 +11,8 @@ from typing import Any
 from .protocol import record_ref
 
 CAMELS_METHOD_ID = "oal.camels_kr.monthly_median"
+VARIABLE_STARS_METHOD_ID = "oal.variable_stars.phase_template"
+EMPIRICAL_PILOT_METHODS = (CAMELS_METHOD_ID, VARIABLE_STARS_METHOD_ID)
 
 
 def _is_demo(active: Mapping[str, dict]) -> bool:
@@ -79,8 +81,15 @@ def evidence_level(active: Mapping[str, dict], accepted: Mapping[str, dict],
                 **summary,
             }
         if analysis["payload"].get("evidence_class") == "development_estimate":
-            pending_en = "Reserved-basin evaluation recorded" if evaluated else "Independent evaluation pending"
-            pending_ko = "예비 유역 평가 기록됨" if evaluated else "독립 평가 대기"
+            method_id = ((analysis["payload"].get("result") or {}).get("method") or {}).get("id")
+            if evaluated:
+                pending_en = ("Reserved-basin evaluation recorded" if method_id == CAMELS_METHOD_ID
+                              else "Reserved-sample evaluation recorded")
+                pending_ko = ("예비 유역 평가 기록됨" if method_id == CAMELS_METHOD_ID
+                              else "예비 표본 평가 기록됨")
+            else:
+                pending_en = "Independent evaluation pending"
+                pending_ko = "독립 평가 대기"
             return {
                 "code": "L2_development",
                 "level": "L2",

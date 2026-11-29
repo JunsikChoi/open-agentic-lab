@@ -5,7 +5,8 @@ Supply a new output directory under an existing parent.
 
 ```sh
 python3 -m apps.portal /tmp/oal-catalogue-v1
-python3 -m unittest tests.test_discovery.PortalTests tests.test_portal_languages
+python3 -m apps.portal /tmp/oal-catalogue-p1 --results /path/to/reviewed-manifests
+python3 -m unittest tests.test_discovery.PortalTests tests.test_portal_languages tests.test_interchange
 ```
 
 Open `index.html` for the Korean portal or `index.en.html` for English. Both

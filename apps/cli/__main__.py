@@ -9,14 +9,15 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from packages.discovery import accept, candidates, synthesis, triage, triage_history
+from packages.discovery import accept, candidates, interchange, synthesis, triage, triage_history
 from packages.discovery.arxiv import DEFAULT_RESULTS, SORTS, ArxivLookup
 from packages.discovery.metadata import MetadataLookup
 from packages.providers import PROVIDERS, ROLES, settings, suggest
-from packages.research_core import camels_pilot, domains, workflow
+from packages.research_core import camels_pilot, domains, variable_stars_pilot, workflow
 from packages.research_core.config import default_data_dir
 from packages.research_core.store import DOMAINS, Store
 from workers.camels_kr import PilotError
+from workers.variable_stars import PilotError as VariableStarsPilotError
 
 
 def parser() -> argparse.ArgumentParser:
@@ -98,6 +99,8 @@ def parser() -> argparse.ArgumentParser:
     verify = commands.add_parser("verify-export", help="verify a local export: repeat the synthetic fixture, or check "
                                  "an empirical bundle's digests, gates and labels without re-executing its data")
     verify.add_argument("--input", type=Path, required=True)
+    imp = commands.add_parser("import-brief", help="validate a versioned public problem brief (data-only, no persistence)")
+    imp.add_argument("--input", type=Path, required=True)
     example = commands.add_parser("fixture-template", help="print an illustrative stage input as JSON")
     example.add_argument("stage", choices=workflow.EXAMPLE_INPUTS)
     plan = commands.add_parser("camels-plan", help="print a proposed development pilot document for review")
@@ -108,6 +111,15 @@ def parser() -> argparse.ArgumentParser:
                                    help="store the reserved gauge 2001655 CSV separately under its SHA-256 (header check only)")
     reserved.add_argument("--input", type=Path, required=True, help="original CAMELS-KR v1.1 gauge 2001655 CSV")
     reserved.add_argument("--sha256", help="expected SHA-256 of the reserved member, if known")
+    s_plan = commands.add_parser("stars-plan", help="print a proposed variable-star pilot document for review")
+    s_plan.add_argument("stage", choices=("literature", "hypothesis"))
+    s_prep = commands.add_parser("stars-prepare", help="inventory and store a variable-star development light-curve CSV")
+    s_prep.add_argument("--input", type=Path, required=True, help="seven-column variable-star CSV")
+    s_prep.add_argument("--sha256", help="expected SHA-256, if known")
+    s_res = commands.add_parser("stars-prepare-reserved",
+                                help="store a reserved variable-star CSV separately under its SHA-256 (header check only)")
+    s_res.add_argument("--input", type=Path, required=True, help="seven-column reserved variable-star CSV")
+    s_res.add_argument("--sha256", help="expected SHA-256, if known")
     for name, help_text in [
         ("show", "inspect project and immutable history"),
         ("create", "open a human-scoped project"),
@@ -118,17 +130,20 @@ def parser() -> argparse.ArgumentParser:
         ("fixture", "execute the fixed synthetic numeric comparison"),
         ("camels-run", "execute the approved CAMELS-KR development comparison"),
         ("camels-eval-reserved", "score the accepted frozen development predictors once on the reserved gauge"),
+        ("stars-run", "execute the approved variable-star cross-survey development comparison"),
+        ("stars-eval-reserved", "apply the accepted frozen variable-star rule once on a reserved sample"),
         ("record-reproduction", "record an independent reproduction attempt of a succeeded run"),
         ("suggest", "request one bounded offline role suggestion"),
         ("approve-export", "authorize the current reviewed draft for local export only"),
         ("export", "write the approved local JSON bundle to private exports"),
+        ("public-manifest", "build a sanitized schema_version 1 public result manifest preview for human review"),
     ]:
         command = commands.add_parser(name, help=help_text)
         if name not in {"create", "accept"}:
             command.add_argument("project_id")
         if name not in {"show", "create", "accept"}:
             command.add_argument("--revision", type=int, required=True, help="exact reviewed revision")
-        if name not in {"show", "export"}:
+        if name not in {"show", "export", "public-manifest"}:
             command.add_argument("--actor", required=True, help="local operator name")
             command.add_argument("--request-id", required=True, help="unique per operation; reuse only for an exact retry")
         if name == "create":
@@ -159,15 +174,22 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--local-model", metavar="ALIAS", help="use this model on the operator’s direct loopback llama-server; default is mock")
             command.add_argument("--provider", choices=PROVIDERS,
                                  help="openai_compat uses the configured endpoint and default model")
-        elif name == "camels-eval-reserved":
+        elif name in ("camels-eval-reserved", "stars-eval-reserved"):
             command.add_argument("--confirm-reserved-once", action="store_true", required=True,
                                  help="confirm this single use of the reserved holdout")
-            command.add_argument("--reserved-sha256", help="choose a prepared reserved gauge by SHA-256")
+            command.add_argument("--reserved-sha256", help="choose a prepared reserved file by SHA-256")
         elif name == "record-reproduction":
             command.add_argument("--input", type=Path, required=True, help="UTF-8 JSON reproduction report")
         elif name == "approve-export":
             command.add_argument("--reason", required=True)
             command.add_argument("--rights-checked", action="store_true", required=True)
+        elif name == "public-manifest":
+            command.add_argument("--manifest-id", required=True, help="lowercase slug for the public result manifest")
+            command.add_argument("--title", required=True)
+            command.add_argument("--rights", required=True, help="public rights/reuse statement")
+            command.add_argument("--candidate-id")
+            command.add_argument("--domain")
+            command.add_argument("--question")
     return app
 
 
@@ -246,6 +268,10 @@ def execute(args):
         return workflow.EXAMPLE_INPUTS[args.stage]
     if command == "camels-plan":
         return camels_pilot.literature() if args.stage == "literature" else camels_pilot.hypothesis()
+    if command == "stars-plan":
+        return variable_stars_pilot.literature() if args.stage == "literature" else variable_stars_pilot.hypothesis()
+    if command == "import-brief":
+        return interchange.import_public_brief(read_object(args.input, max_bytes=interchange.MAX_BRIEF_BYTES))
 
     if command == "verify-export":
         return workflow.verify_bundle(read_object(args.input, max_bytes=2 * 1024 * 1024))
@@ -259,6 +285,10 @@ def execute(args):
         return camels_pilot.prepare(store.directory, args.input)
     if command == "camels-prepare-reserved":
         return camels_pilot.prepare_reserved(store.directory, args.input, expected_sha256=args.sha256)
+    if command == "stars-prepare":
+        return variable_stars_pilot.prepare(store.directory, args.input, expected_sha256=args.sha256)
+    if command == "stars-prepare-reserved":
+        return variable_stars_pilot.prepare_reserved(store.directory, args.input, expected_sha256=args.sha256)
     if command == "triage-history":
         return triage_history(store, args.candidate_id)
     if command == "triage":
@@ -325,6 +355,18 @@ def execute(args):
         return {"project": project, "records": records}
     if command == "export":
         return save_bundle(store.directory, workflow.export_bundle(store, args.project_id, args.revision))
+    if command == "public-manifest":
+        bundle = workflow.export_bundle(store, args.project_id, args.revision)
+        manifest = interchange.build_public_result_manifest(
+            bundle, manifest_id=args.manifest_id, title=args.title, rights_statement=args.rights,
+            candidate_id=args.candidate_id, domain=args.domain, question=args.question,
+        )
+        return {
+            "manifest": manifest,
+            "canonical_json": interchange.canonical_manifest_json(manifest),
+            "sha256": interchange.canonical_digest(manifest),
+            "scope": "local_preview_only",
+        }
 
     operation = (store, args.project_id, args.revision, args.request_id, args.actor)
     if command == "submit":
@@ -340,6 +382,14 @@ def execute(args):
     if command == "camels-eval-reserved":
         project = workflow.camels_evaluate_reserved(*operation, confirm_reserved_once=args.confirm_reserved_once,
                                                     reserved_sha256=args.reserved_sha256)
+        return {**project, "evaluation": workflow.reserved_evaluation_summary(store, args.project_id,
+                                                                               project["revision"])}
+    if command == "stars-run":
+        return workflow.variable_stars_development(*operation)
+    if command == "stars-eval-reserved":
+        project = workflow.variable_stars_evaluate_reserved(
+            *operation, confirm_reserved_once=args.confirm_reserved_once, reserved_sha256=args.reserved_sha256,
+        )
         return {**project, "evaluation": workflow.reserved_evaluation_summary(store, args.project_id,
                                                                                project["revision"])}
     if command == "record-reproduction":
@@ -371,10 +421,10 @@ def main(argv=None) -> int:
         args = app.parse_args(argv)
         result = execute(args)
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
-        if args.command in ("fixture", "camels-run") and result["status"] == "changes_requested":
+        if args.command in ("fixture", "camels-run", "stars-run") and result["status"] == "changes_requested":
             print("The computation failed. Its run record is saved; inspect it with show.", file=sys.stderr)
             return 1
-        if args.command == "camels-eval-reserved" and result["evaluation"]["status"] != "succeeded":
+        if args.command in ("camels-eval-reserved", "stars-eval-reserved") and result["evaluation"]["status"] != "succeeded":
             print("The reserved evaluation failed. Its record is saved; inspect it with show.", file=sys.stderr)
             return 1
         if args.command == "suggest" and result["invocation"]["status"] != "succeeded":
@@ -393,7 +443,7 @@ def main(argv=None) -> int:
             print("One or more safeguard checks failed.", file=sys.stderr)
             return 1
         return 0
-    except (ValueError, OSError, sqlite3.Error, PilotError) as exc:
+    except (ValueError, OSError, sqlite3.Error, PilotError, VariableStarsPilotError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

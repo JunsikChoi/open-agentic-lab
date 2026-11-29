@@ -5,10 +5,10 @@ import hashlib
 import re
 from collections.abc import Sequence
 
-from workers import camels_kr
+from workers import camels_kr, variable_stars
 from workers.fixture import FixtureError, run_fixture
 
-from . import camels_pilot, evidence
+from . import camels_pilot, evidence, variable_stars_pilot
 from .store import Conflict, LabError, Store
 
 from .protocol import (
@@ -241,6 +241,10 @@ def camels_development(store: Store, id: str, revision: int, request_id: str, ac
     return _analysis(store, id, revision, request_id, actor, method="camels-run")
 
 
+def variable_stars_development(store: Store, id: str, revision: int, request_id: str, actor: str) -> dict:
+    return _analysis(store, id, revision, request_id, actor, method="variable-stars-run")
+
+
 def _analysis(store: Store, id: str, revision: int, request_id: str, actor: str, *, method: str) -> dict:
     validate_text(actor, "actor", 120)
 
@@ -251,9 +255,14 @@ def _analysis(store: Store, id: str, revision: int, request_id: str, actor: str,
         if method == "fixture":
             validate_fixture_inputs(inputs)
             evidence_class = "demo"
-        else:
+        elif method == "camels-run":
             camels_pilot.validate_inputs(project, inputs)
             evidence_class = "development_estimate"
+        elif method == "variable-stars-run":
+            variable_stars_pilot.validate_inputs(project, inputs)
+            evidence_class = "development_estimate"
+        else:
+            raise LabError(f"unsupported analysis method: {method}")
         body = {"stage": "analysis", "actor": actor, "evidence_class": evidence_class,
                 "depends_on": [record_ref(inputs[key]) for key in ("hypothesis", "data")]}
         prior = current_artifacts(records).get("analysis")
@@ -261,9 +270,11 @@ def _analysis(store: Store, id: str, revision: int, request_id: str, actor: str,
         try:
             if method == "fixture":
                 body["result"] = run_fixture()
-            else:
+            elif method == "camels-run":
                 body["result"] = camels_pilot.run(store.directory, inputs["data"]["payload"]["content"])
-        except (FixtureError, camels_kr.PilotError, OSError, LabError) as error:
+            else:
+                body["result"] = variable_stars_pilot.run(store.directory, inputs["data"]["payload"]["content"])
+        except (FixtureError, camels_kr.PilotError, variable_stars.PilotError, OSError, LabError) as error:
             # Commit the failed attempt; the operator may inspect it and deliberately retry.
             body.update(status="failed", error=str(error)[:500])
             status = "changes_requested"
@@ -341,6 +352,74 @@ def camels_evaluate_reserved(store: Store, id: str, revision: int, request_id: s
 
     params = {"actor": actor, "confirm_reserved_once": True, "reserved_sha256": reserved_sha256}
     return store.mutate(id, revision, request_id, "camels_evaluate_reserved", params, apply)
+
+
+def variable_stars_reserved_evaluation_blocker(project: dict, records: list[dict]) -> str | None:
+    """Explain why a variable-star reserved evaluation is not allowed now, or return None."""
+    if project["status"] in ("paused", "rejected"):
+        return "reopen this stage with a reason before continuing"
+    run = accepted_inputs(records).get("analysis")
+    result = (run or {}).get("payload", {}).get("result") or {}
+    if (run is None or run["kind"] != "run" or run["payload"].get("status") != "succeeded"
+            or run["payload"].get("evidence_class") != "development_estimate"
+            or (result.get("method") or {}).get("id") != evidence.VARIABLE_STARS_METHOD_ID):
+        return "a reserved evaluation requires an accepted G4 variable-star development run"
+    if result["method"].get("sha256") != variable_stars.method_identity()["sha256"]:
+        return "the installed variable-star method differs from the frozen development run; review a new run first"
+    spent = next((r for r in records if r["kind"] == "reserved_evaluation"
+                  and r["payload"].get("status") == "succeeded"), None)
+    if spent is not None:
+        return (f"the reserved sample holdout was already evaluated in this project (record {spent['id']}); "
+                "a second evaluation is refused")
+    return None
+
+
+def variable_stars_evaluate_reserved(store: Store, id: str, revision: int, request_id: str, actor: str, *,
+                                     confirm_reserved_once: bool, reserved_sha256: str | None = None) -> dict:
+    """Apply the frozen version 1 variable-star decision rule once to a prepared reserved sample."""
+    validate_text(actor, "actor", 120)
+    if confirm_reserved_once is not True:
+        raise LabError("confirm that the reserved sample is evaluated once with the frozen development rule")
+    if reserved_sha256 is not None and (not isinstance(reserved_sha256, str)
+                                        or not re.fullmatch(SHA256_PATTERN, reserved_sha256)):
+        raise LabError("reserved_sha256 must be a lowercase SHA-256")
+
+    def apply(project, records):
+        blocker = variable_stars_reserved_evaluation_blocker(project, records)
+        if blocker:
+            raise LabError(blocker)
+        accepted = accepted_inputs(records)
+        variable_stars_pilot.validate_inputs(project, accepted)
+        prepared = variable_stars_pilot.prepared_reserved(store.directory)
+        if reserved_sha256 is not None:
+            if reserved_sha256 not in prepared:
+                raise LabError("prepare this reserved sample digest with stars-prepare-reserved first")
+            digest = reserved_sha256
+        elif len(prepared) == 1:
+            digest = prepared[0]
+        else:
+            raise LabError("prepare the reserved sample with stars-prepare-reserved first" if not prepared
+                           else "several reserved sample files are prepared; choose one by SHA-256")
+        run = accepted["analysis"]
+        frozen = variable_stars_pilot.frozen_development_params(run["payload"]["result"])
+        body = {"actor": actor, "evidence_class": "independent_evaluation", "development_run": record_ref(run),
+                "depends_on": [record_ref(accepted[key]) for key in ("hypothesis", "data")],
+                "confirm_reserved_once": True, "reserved_sha256": digest,
+                "prior_failed_attempts": [r["id"] for r in records if r["kind"] == "reserved_evaluation"],
+                "lab_prior_uses": _lab_reserved_uses(store, project["id"], digest)}
+        try:
+            body["result"] = variable_stars_pilot.run_reserved(
+                store.directory, accepted["data"]["payload"]["content"],
+                reserved_sha256=digest, frozen_params=frozen,
+            )
+        except (variable_stars.PilotError, OSError, LabError) as error:
+            body.update(status="failed", error=str(error)[:500])
+        else:
+            body["status"] = "succeeded"
+        return _clear_approval(project), [{"kind": "reserved_evaluation", "payload": body}]
+
+    params = {"actor": actor, "confirm_reserved_once": True, "reserved_sha256": reserved_sha256}
+    return store.mutate(id, revision, request_id, "variable_stars_evaluate_reserved", params, apply)
 
 
 def reserved_evaluation_summary(store: Store, id: str, revision: int) -> dict:

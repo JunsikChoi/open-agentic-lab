@@ -177,7 +177,7 @@ def _verify_empirical_run(body: dict, inputs: dict) -> None:
                      and data["sha256"] == result["dataset_sha256"], "frozen dataset identity")
     _empirical_check(protocol["study_type"] != "illustrative" and protocol["method_id"] == method["id"],
                      "frozen method identity")
-    if method["id"] == evidence.CAMELS_METHOD_ID:
+    if method["id"] in evidence.EMPIRICAL_PILOT_METHODS:
         _empirical_check(protocol["method_version"] == f'{method["version"]}+sha256.{method["sha256"]}',
                          "frozen method digest")
 

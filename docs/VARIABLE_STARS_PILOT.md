@@ -135,18 +135,19 @@ times to full HJD, and map each survey's own quality cuts to `good` or another f
 Select the development and reserved objects before computing any score. Write the reserved sample to
 a separate file and do not open it during development.
 
-## Integration (pending)
+## Integration (implemented)
 
-The S4 release adds only the library and the worker. After S3 merges, the following wiring is
-planned:
+The pilot is wired into the local workflow, CLI, workbench and API:
 
-- workflow methods `variable-stars-run` and `variable-stars-eval-reserved`, following the CAMELS-KR
-  guards for G4, method digest, single use and `lab_prior_uses`;
-- matching CLI commands and API `method` values;
-- evidence-level wording in `packages/research_core/evidence.py`, which currently says
-  "Reserved-basin evaluation" for every `development_estimate`.
-
-The exact contract is in the S4 handoff notes for the integrating maintainer.
+- workflow methods `workflow.variable_stars_development` and `workflow.variable_stars_evaluate_reserved`,
+  following the same G4, method-digest, single-use and `lab_prior_uses` guards as CAMELS-KR;
+- CLI commands `stars-plan {literature,hypothesis}`, `stars-prepare`, `stars-prepare-reserved`, `stars-run`,
+  and `stars-eval-reserved --confirm-reserved-once [--reserved-sha256]`;
+- API `POST /api/v1/projects/{id}/analyze` methods `variable-stars-run` and `variable-stars-eval-reserved`,
+  plus workbench template and reserved-evaluation action projections for `observational_astronomy`;
+- method-neutral evidence-level wording (`Reserved-sample evaluation recorded` / `예비 표본 평가 기록됨`) in
+  `packages/research_core/evidence.py`, and frozen method-digest enforcement in
+  `packages/research_core/reproduction.py`.
 
 ## Verification
 

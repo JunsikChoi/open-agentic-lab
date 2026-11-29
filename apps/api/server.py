@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from apps.cli.__main__ import save_bundle
-from packages.discovery import accept, candidates, synthesis, triage
+from packages.discovery import accept, candidates, interchange, synthesis, triage
 from packages.discovery.arxiv import ArxivLookup
 from packages.discovery.metadata import MetadataLookup
 from packages.evaluation import run_suite
@@ -30,6 +30,7 @@ from packages.research_core.workbench import (
 )
 from packages.research_core.workspace import workspace_snapshot
 from workers.camels_kr import PilotError
+from workers.variable_stars import PilotError as VariableStarsPilotError
 
 STATIC_ROOT = Path(__file__).resolve().parents[1] / "dashboard" / "static"
 MAX_BODY_BYTES = 256 * 1024
@@ -196,7 +197,7 @@ class LabHandler(BaseHTTPRequestHandler):
             self.fail(409, "conflict", str(exc))
         except Missing as exc:
             self.fail(404, "not_found", str(exc) or "This record could not be found.")
-        except (LabError, PilotError) as exc:
+        except (LabError, PilotError, VariableStarsPilotError) as exc:
             self.fail(422, "validation_error", str(exc))
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -483,6 +484,12 @@ class LabHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/evaluation/run":
             return self.json(run_suite())
 
+        if path == "/api/v1/interchange/import-brief":
+            unknown = sorted(set(body) - {"brief"})
+            if unknown or "brief" not in body or not isinstance(body["brief"], dict):
+                raise BadRequest("Field 'brief' must be a JSON object and no extra fields are allowed.")
+            return self.json(interchange.import_public_brief(body["brief"]))
+
         if path == "/api/v1/projects":
             project = self.store.create_project(
                 title=req_str("title"),
@@ -531,7 +538,7 @@ class LabHandler(BaseHTTPRequestHandler):
             return self.json(MetadataLookup(self.store).refresh(domain))
 
         act_match = re.fullmatch(
-            r"/api/v1/projects/([a-zA-Z0-9_-]+)/(submit|decide|revise|analyze|suggest|approve-export|export|reproductions)",
+            r"/api/v1/projects/([a-zA-Z0-9_-]+)/(submit|decide|revise|analyze|suggest|approve-export|export|public-manifest|reproductions)",
             path,
         )
         if act_match:
@@ -542,6 +549,36 @@ class LabHandler(BaseHTTPRequestHandler):
                 bundle = workflow.export_bundle(self.store, project_id, revision)
                 saved = save_bundle(self.store.directory, bundle)
                 return self.json(saved, status=200)
+
+            if action == "public-manifest":
+                allowed_keys = {
+                    "revision", "manifest_id", "title", "rights_statement", "candidate_id", "domain",
+                    "question", "external_review", "publication", "status", "supersedes_manifest_id", "status_note",
+                }
+                unknown = sorted(set(body) - allowed_keys)
+                if unknown:
+                    raise BadRequest("Unknown public manifest fields: " + ", ".join(unknown))
+                bundle = workflow.export_bundle(self.store, project_id, revision)
+                manifest = interchange.build_public_result_manifest(
+                    bundle,
+                    manifest_id=req_str("manifest_id"),
+                    title=req_str("title"),
+                    rights_statement=req_str("rights_statement"),
+                    candidate_id=opt_str("candidate_id"),
+                    domain=opt_str("domain"),
+                    question=opt_str("question"),
+                    external_review=body.get("external_review", "not_obtained"),
+                    publication=body.get("publication", "not_published"),
+                    status=body.get("status", "active"),
+                    supersedes_manifest_id=opt_str("supersedes_manifest_id"),
+                    status_note=opt_str("status_note"),
+                )
+                return self.json({
+                    "manifest": manifest,
+                    "canonical_json": interchange.canonical_manifest_json(manifest),
+                    "sha256": interchange.canonical_digest(manifest),
+                    "scope": "local_preview_only",
+                })
 
             actor = req_str("actor")
             request_id = req_id()
@@ -588,13 +625,17 @@ class LabHandler(BaseHTTPRequestHandler):
                     project = workflow.fixture(self.store, project_id, revision, request_id, actor)
                 elif method == "camels-run":
                     project = workflow.camels_development(self.store, project_id, revision, request_id, actor)
-                elif method == "camels-eval-reserved":
+                elif method == "variable-stars-run":
+                    project = workflow.variable_stars_development(self.store, project_id, revision, request_id, actor)
+                elif method in ("camels-eval-reserved", "variable-stars-eval-reserved"):
                     if body.get("confirm_reserved_once") is not True:
                         raise BadRequest("Field 'confirm_reserved_once' must be true for the single reserved evaluation.")
                     reserved_sha256 = body.get("reserved_sha256")
                     if reserved_sha256 is not None and not isinstance(reserved_sha256, str):
                         raise BadRequest("Field 'reserved_sha256' must be a string or null.")
-                    project = workflow.camels_evaluate_reserved(
+                    evaluator = (workflow.camels_evaluate_reserved if method == "camels-eval-reserved"
+                                 else workflow.variable_stars_evaluate_reserved)
+                    project = evaluator(
                         self.store, project_id, revision, request_id, actor,
                         confirm_reserved_once=True, reserved_sha256=reserved_sha256,
                     )
@@ -602,7 +643,10 @@ class LabHandler(BaseHTTPRequestHandler):
                     summary = workflow.reserved_evaluation_summary(self.store, project_id, project["revision"])
                     project = {**project, "evaluation": summary}
                 else:
-                    raise BadRequest("Supported methods are 'fixture', 'camels-run' and 'camels-eval-reserved'.")
+                    raise BadRequest(
+                        "Supported methods are 'fixture', 'camels-run', 'camels-eval-reserved', "
+                        "'variable-stars-run' and 'variable-stars-eval-reserved'."
+                    )
                 return self.json(project)
 
             if action == "reproductions":

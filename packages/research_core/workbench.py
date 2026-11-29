@@ -11,7 +11,7 @@ from packages.discovery.catalogue import CRITERIA, REVIEW_CHECKS
 from packages.discovery.translations import brief_text
 from packages.providers import MAX_SUGGESTION_CHARS, _authorize_attempt, openai_compat, settings
 from packages.providers.adapters import ROLES
-from packages.research_core import camels_pilot, domains, evidence, workflow
+from packages.research_core import camels_pilot, domains, evidence, variable_stars_pilot, workflow
 from packages.research_core.protocol import ARTIFACT_KINDS, EXAMPLE_INPUTS, OUTCOMES, STAGES
 from packages.research_core.store import SCHEMA_VERSION, LabError, Store
 from packages.research_core.workspace import analysis_stage_action, workspace_snapshot
@@ -33,6 +33,12 @@ def lab_summary(store: Store, *, check_llama: bool = False,
         llama_status = openai_compat.probe(endpoint, exchange=exchange or openai_compat.http_exchange)
         if llama_status["reachable"]:
             llama_status["http_status"] = 200
+
+    try:
+        stars_dev = variable_stars_pilot.prepared_development(store.directory)
+        stars_res = variable_stars_pilot.prepared_reserved(store.directory)
+    except OSError:
+        stars_dev, stars_res = [], []
 
     return {
         "name": "Open Agentic Lab",
@@ -63,6 +69,7 @@ def lab_summary(store: Store, *, check_llama: bool = False,
         },
         "provider_settings": config,
         "llama_server": llama_status,
+        "variable_stars_prepared": {"development": stars_dev, "reserved": stars_res},
     }
 
 
@@ -204,8 +211,10 @@ def _node_label(record: dict) -> str:
         return payload.get("artifact_kind", "artifact").replace("_", " ").capitalize()
     if kind == "run":
         method_id = ((payload.get("result") or {}).get("method") or {}).get("id")
-        if method_id == "oal.camels_kr.monthly_median":
+        if method_id == evidence.CAMELS_METHOD_ID:
             return f"CAMELS-KR run ({payload.get('status', '')})"
+        if method_id == evidence.VARIABLE_STARS_METHOD_ID:
+            return f"Variable-stars run ({payload.get('status', '')})"
         if method_id == "oal.fixture.mae" or payload.get("evidence_class") == "demo":
             return f"Synthetic fixture ({payload.get('status', '')})"
         return f"Analysis run ({payload.get('status', '')})"
@@ -222,6 +231,9 @@ def _node_label(record: dict) -> str:
     if kind == "reproduction_report":
         return f"Reproduction ({payload.get('outcome', '')})"
     if kind == "reserved_evaluation":
+        method_id = ((payload.get("result") or {}).get("method") or {}).get("id")
+        if method_id == evidence.VARIABLE_STARS_METHOD_ID:
+            return f"Reserved-sample evaluation ({payload.get('status', '')})"
         return f"Reserved-basin evaluation ({payload.get('status', '')})"
     return kind
 
@@ -371,6 +383,11 @@ def _stage_templates(project: dict, stage: str) -> dict[str, Any]:
             templates["camels"] = camels_pilot.hypothesis()
         elif stage == "data":
             templates["camels"] = camels_pilot.manifest(datetime.now(UTC).date().isoformat())
+    if project["domain"] == "observational_astronomy":
+        if stage == "literature":
+            templates["variable_stars"] = variable_stars_pilot.literature()
+        elif stage == "hypothesis":
+            templates["variable_stars"] = variable_stars_pilot.hypothesis()
     return templates
 
 
@@ -407,11 +424,32 @@ def _eligible_analysis_methods(store: Store, project: dict, accepted: dict) -> l
         camels_reason = str(exc)
     methods.append({
         "id": "camels-run",
-        "method_id": "oal.camels_kr.monthly_median",
+        "method_id": evidence.CAMELS_METHOD_ID,
         "label_en": "CAMELS-KR development monthly median",
         "label_ko": "CAMELS-KR 개발 표본 월별 중앙값 비교",
         "eligible": camels_ok,
         "reason": camels_reason,
+        "evidence_class": "development_estimate",
+    })
+
+    stars_ok = True
+    stars_reason = None
+    try:
+        variable_stars_pilot.validate_inputs(project, accepted)
+        sha = accepted["data"]["payload"]["content"]["sha256"]
+        raw = variable_stars_pilot._read(variable_stars_pilot.snapshot_path(store.directory, sha))
+        if hashlib.sha256(raw).hexdigest() != sha:
+            raise LabError("prepared variable-star file checksum does not match the approved manifest")
+    except (LabError, KeyError, OSError) as exc:
+        stars_ok = False
+        stars_reason = str(exc)
+    methods.append({
+        "id": "variable-stars-run",
+        "method_id": evidence.VARIABLE_STARS_METHOD_ID,
+        "label_en": "Variable-stars cross-survey phase template",
+        "label_ko": "변광성 교차 서베이 위상 템플릿 비교",
+        "eligible": stars_ok,
+        "reason": stars_reason,
         "evidence_class": "development_estimate",
     })
     return methods
@@ -490,31 +528,51 @@ def workbench_reserved_evaluations(records: list[dict], accepted: dict) -> list[
             "frozen_monthly_medians": result.get("frozen_monthly_medians"),
             "frozen_pooled_median": result.get("frozen_pooled_median"),
             "reserved_dataset": result.get("reserved_dataset"),
+            "method": result.get("method"),
+            "rule": result.get("rule"),
         })
     return items[::-1]
 
 
 def _reserved_action(store: Store, project: dict, records: list[dict]) -> dict[str, Any] | None:
-    """Offer the separately confirmed reserved-gauge route only for a CAMELS-KR hydrology study."""
-    if project["domain"] != "hydrology":
-        return None
-    reason = workflow.reserved_evaluation_blocker(project, records)
-    try:
-        prepared = camels_pilot.prepared_reserved(store.directory)
-    except OSError:
-        prepared = []
-    if reason is None and not prepared:
-        reason = "prepare the reserved gauge with camels-prepare-reserved first"
-    return {
-        "method": "camels-eval-reserved",
-        "label_en": "CAMELS-KR reserved-basin evaluation (single use)",
-        "label_ko": "CAMELS-KR 예비 유역 평가 (1회 한정)",
-        "eligible": reason is None,
-        "reason": reason,
-        "requires_confirmation": "confirm_reserved_once",
-        "prepared_reserved_sha256": prepared,
-        "evidence_class": "independent_evaluation",
-    }
+    """Offer the separately confirmed reserved-sample route for CAMELS-KR or variable-stars studies."""
+    if project["domain"] == "hydrology":
+        reason = workflow.reserved_evaluation_blocker(project, records)
+        try:
+            prepared = camels_pilot.prepared_reserved(store.directory)
+        except OSError:
+            prepared = []
+        if reason is None and not prepared:
+            reason = "prepare the reserved gauge with camels-prepare-reserved first"
+        return {
+            "method": "camels-eval-reserved",
+            "label_en": "CAMELS-KR reserved-basin evaluation (single use)",
+            "label_ko": "CAMELS-KR 예비 유역 평가 (1회 한정)",
+            "eligible": reason is None,
+            "reason": reason,
+            "requires_confirmation": "confirm_reserved_once",
+            "prepared_reserved_sha256": prepared,
+            "evidence_class": "independent_evaluation",
+        }
+    if project["domain"] == "observational_astronomy":
+        reason = workflow.variable_stars_reserved_evaluation_blocker(project, records)
+        try:
+            prepared = variable_stars_pilot.prepared_reserved(store.directory)
+        except OSError:
+            prepared = []
+        if reason is None and not prepared:
+            reason = "prepare the reserved sample with stars-prepare-reserved first"
+        return {
+            "method": "variable-stars-eval-reserved",
+            "label_en": "Variable-stars reserved-sample evaluation (single use)",
+            "label_ko": "변광성 예비 표본 평가 (1회 한정)",
+            "eligible": reason is None,
+            "reason": reason,
+            "requires_confirmation": "confirm_reserved_once",
+            "prepared_reserved_sha256": prepared,
+            "evidence_class": "independent_evaluation",
+        }
+    return None
 
 
 def project_workbench(store: Store, project_id: str) -> dict[str, Any]:
