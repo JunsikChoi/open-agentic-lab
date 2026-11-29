@@ -93,3 +93,29 @@ class PortalLanguagesTests(unittest.TestCase):
                                          if domain is None or row["domain"] == domain])
         self.assertIn("0건", (self.public / "results.ko.html").read_text())
         self.assertIn("0 reviewed entries", (self.public / "results.html").read_text())
+
+
+class PortalResultLanguagesTests(unittest.TestCase):
+    """Result pages follow the same language pairing as the catalogue (invented public-only fixtures)."""
+
+    def test_result_pages_switch_to_their_counterpart(self):
+        from tests.test_interchange import sample_manifest, write_results
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifests = [sample_manifest("invented-a"),
+                         sample_manifest("invented-b", status="retracted", status_note="Invented notice.")]
+            public = root / "catalogue"
+            build(public, results_dir=write_results(root / "results", *manifests))
+            for slug in ["results", "variable-stars", *(f'result-{m["manifest_id"]}' for m in manifests)]:
+                pair = {"ko": f"{slug}.ko.html", "en": f"{slug}.html"}
+                for lang, filename in pair.items():
+                    with self.subTest(slug=slug, lang=lang):
+                        page = Page(public / filename)
+                        self.assertEqual(page.lang, lang)
+                        switches = {a["hreflang"]: a["href"] for a in page.links if "hreflang" in a}
+                        self.assertEqual(switches, pair)
+                        for link in page.links:
+                            target = link["href"]
+                            if target.endswith(".html") and "hreflang" not in link and "://" not in target:
+                                self.assertEqual(Page(public / target).lang, lang)

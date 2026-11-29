@@ -22,5 +22,38 @@ what belongs in the registry. Private databases, approval notes and transcripts
 are outside this release process.
 
 Build and verify through the [portal instructions](../apps/portal/README.md).
-The reviewed-results index starts empty. A rights-cleared result manifest,
-moderation procedure and verified publication links are planned for P1/P2.
+The reviewed-results index starts empty, and this repository contains no
+result manifest.
+
+## Reviewed result manifests (P1)
+
+A result enters the catalogue only as a public result manifest
+(`kind: public_result_manifest`, `schema_version: 1`) in a manual pull
+request. The contributor builds it from an approved `empirical_local_bundle`
+with `build_public_result_manifest` in
+[the interchange module](../packages/discovery/interchange.py). The builder
+refuses synthetic walkthroughs and demo evidence. It verifies the bundle and
+copies only allowlisted public fields. The contributor supplies the title, the
+candidate or domain, and a rights statement. The field list is in
+[the portal design](../docs/COMMUNITY_PORTAL.md#p1-interchange-contracts).
+
+Before merging, a maintainer:
+
+1. runs `validate_public_result_manifest` on the file, and builds the site with
+   `build(output, results_dir=...)`, which validates the whole directory;
+2. checks rights, privacy, attribution and the cited dataset, method and
+   licence against their public sources;
+3. confirms that outcomes, evidence level and reproduction counts match the
+   contributor's verified bundle. Negative and inconclusive outcomes are
+   listed on equal terms;
+4. confirms that external review or publication is claimed only with a
+   human-checked public reference.
+
+A listing is catalogue curation, not peer review or independent verification.
+
+Corrections and retractions never delete an entry. To correct, add a new
+manifest with `supersedes_manifest_id` and a `status_note`, and mark the
+earlier one `corrected` with its own note. To retract, set `status:
+retracted` with a note. The builder refuses a correction whose earlier entry
+is missing or still active. Removal for legal or safety reasons is a separate
+maintainer decision, recorded in the pull request.

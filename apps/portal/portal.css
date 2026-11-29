@@ -84,6 +84,22 @@ h1, h2 { font-family: "Nanum Myeongjo", "Noto Serif CJK KR", Georgia, serif; fon
 dl { display: grid; grid-template-columns: minmax(6rem, 12rem) 1fr; gap: .4rem 1rem; margin: .65rem 0 1rem }
 dt { font-weight: 550 }
 footer { border-top: 1px solid var(--rule); padding-block: 1.3rem }
+.results { padding: 0; list-style: none; border-top: 2px solid var(--ink); margin-top: 1rem }
+.reading .results { padding: 0 }
+.results li { border-bottom: 1px solid var(--rule) }
+.reading .results li + li { margin-top: 0 }
+.result-row { display: grid; gap: .45rem; padding: .9rem 0; text-decoration: none }
+.result-row:hover strong { text-decoration: underline; text-underline-offset: .17em }
+.result-row strong { font: 580 clamp(1rem, 2vw, 1.3rem)/1.4 "Noto Sans CJK KR", system-ui, sans-serif; letter-spacing: -.03em }
+.badges { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .6rem }
+.result-row .badges { margin: 0 }
+.badge { display: inline-block; padding: .08rem .55rem; border: 1px solid var(--rule); border-radius: 2px; font: 600 .78rem/1.5 "IBM Plex Mono", monospace; color: var(--secondary) }
+.badge.outcome-supportive, .badge.outcome-contradictory, .badge.outcome-null, .badge.outcome-inconclusive { border-color: var(--ink); color: var(--ink) }
+.badge.level { background: var(--ink); border-color: var(--ink); color: var(--paper) }
+.badge.status-corrected, .badge.status-retracted { border-style: dashed; border-color: var(--ink); color: var(--ink) }
+.banner { border: 1px solid var(--ink); border-left-width: .4rem; padding: .7rem .9rem; margin-bottom: 1rem }
+.banner.status-retracted { border-style: double; border-left-style: solid }
+code { font: .82rem/1.4 "IBM Plex Mono", monospace; overflow-wrap: anywhere }
 @media (max-width: 39rem) {
   .masthead { display: grid; grid-template-columns: 1fr auto; gap: .1rem .8rem; padding-block: .6rem .1rem }
   .masthead > nav:not(.languages) { grid-column: 1/-1; grid-row: 2; gap: 1.15rem }
