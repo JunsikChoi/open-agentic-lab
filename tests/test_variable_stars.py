@@ -155,11 +155,25 @@ class IsolatedWorkerTests(unittest.TestCase):
 
     def test_object_without_confirmation_light_curve_is_reported_unscored(self):
         raw = with_row(DEVELOPMENT, "LONE,primary,2457001.5,13.1,0.03,0.9,good")
+        raw = with_row(raw, "EXCL,primary,2457001.5,13.1,0.03,0.9,saturated")
         report = variable_stars.run_development(raw)
         lone = next(item for item in report["per_object"] if item["object_id"] == "LONE")
+        excl = next(item for item in report["per_object"] if item["object_id"] == "EXCL")
         self.assertEqual((lone["status"], lone["reason"]), ("unscored", "no_good_survey_b_observations"))
-        self.assertEqual(report["metrics"]["unscored_count"], 1)
-        self.assertEqual(report["coverage"]["unscored_objects"], 1)
+        self.assertEqual((excl["status"], excl["reason"]), ("unscored", "no_good_observations"))
+        self.assertEqual(report["metrics"]["unscored_count"], 2)
+        self.assertEqual(report["coverage"]["unscored_objects"], 2)
+
+    def test_pearson_tiny_magnitudes_do_not_underflow_or_crash(self):
+        self.assertAlmostEqual(worker.pearson([0.0, 0.0, 1e-160], [0.0, 0.0, 1e-160]), 1.0)
+        rows = [",".join(worker.COLUMNS)]
+        for survey in ("primary", "confirmation"):
+            for idx, mag in enumerate((0.0, 0.0, 1e-160)):
+                rows.append(f"TINY,{survey},{2457000.0 + idx * 0.1:.4f},{mag:.1e},0.0,1.0,good")
+        report = variable_stars.run_development(("\n".join(rows) + "\n").encode())
+        tiny = report["per_object"][0]
+        self.assertEqual(tiny["status"], "scored")
+        self.assertAlmostEqual(tiny["phase_correlation"], 1.0)
 
     def test_malformed_inputs_fail_closed_inside_the_worker(self):
         for raw in (with_row(DEVELOPMENT, "X,primary,2457000.5,nan,0.1,1.0,good"),
@@ -200,7 +214,12 @@ class IsolatedWorkerTests(unittest.TestCase):
         digest, size = report["dataset_sha256"], report["bytes"]
         for path, value in ((("metrics", "confirmed_count"), 2), (("per_object", 0, "reason"), "confirmed_x"),
                             (("coverage", "scored_observations"), 1), (("rule", "phase_bins"), 12),
-                            (("per_object", 1, "phase_correlation"), float("nan"))):
+                            (("per_object", 1, "phase_correlation"), float("nan")),
+                            (("metrics", "median_phase_correlation"), 0.99),
+                            (("metrics", "confirmed_count"), True),
+                            (("coverage", "unscored_objects"), False),
+                            (("inventory", "surveys", "primary", "good"),
+                             report["inventory"]["surveys"]["primary"]["good"] - 1)):
             tampered = json.loads(json.dumps(report))
             target = tampered
             for key in path[:-1]:
@@ -330,8 +349,10 @@ class PilotTests(unittest.TestCase):
             pilot.validate_inputs({"domain": "hydrology"}, inputs())
         with self.assertRaisesRegex(LabError, "method_version"):
             pilot.validate_inputs(project, inputs({**pilot.hypothesis(), "method_version": "1+sha256.old"}))
-        for change in ({"partition": "Any split"}, {"units": "flux"}, {"sha256": "ABC"},
-                       {"source": "http://example.org/x"}, {"observation_type": "simulated"}):
+        for change in ({"partition": "Any split"}, {"units": "flux"}, {"sha256": "ABC"}, {"sha256": 123},
+                       {"source": "http://example.org/x"}, {"source": "https://"},
+                       {"source": "https://user:pass@example.org/x"}, {"source": None},
+                       {"identifier": "   "}, {"license": ""}, {"observation_type": "simulated"}):
             with self.subTest(change), self.assertRaisesRegex(LabError, "dataset"):
                 pilot.validate_inputs(project, inputs(data={**self.dataset(), **change}))
         with self.assertRaisesRegex(LabError, "dataset"):

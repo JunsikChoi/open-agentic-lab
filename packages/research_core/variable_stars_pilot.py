@@ -15,6 +15,7 @@ import stat
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 
 from workers import variable_stars
 
@@ -219,6 +220,8 @@ def validate_inputs(project: dict, inputs: dict) -> None:
     if project.get("domain") != DOMAIN:
         raise LabError("the variable-star pilot requires an observational_astronomy project")
     protocol = inputs["hypothesis"]["payload"]["content"]
+    if not isinstance(protocol, dict):
+        raise LabError("approved protocol must be a mapping")
     expected = hypothesis()
     for key in ("method_id", "method_version", "metric", "units", "baseline", "exclusions",
                 "evaluation", "stopping_rule", "study_type"):
@@ -228,9 +231,19 @@ def validate_inputs(project: dict, inputs: dict) -> None:
     keys = set(manifest("", "", "", "", "", ""))
     if not isinstance(data, dict) or set(data) != keys:
         raise LabError("approved dataset must be a variable-star light-curve manifest")
+    if not all(isinstance(v, str) and v.strip() for v in data.values()):
+        raise LabError("approved dataset manifest fields must be nonempty strings")
     rebuilt = manifest(data["accessed_on"], data["sha256"], data["identifier"], data["source"],
                        data["license"], data["window"], provider=data["provider"])
-    if data != rebuilt or not SHA256.fullmatch(data["sha256"]) or not data["source"].startswith("https://"):
+    try:
+        parsed = urlsplit(data["source"])
+        port = parsed.port
+    except ValueError:
+        parsed, port = None, 0
+    valid_source = (parsed is not None and parsed.scheme == "https" and bool(parsed.hostname)
+                    and parsed.username is None and parsed.password is None and port != 0
+                    and "@" not in parsed.netloc and not any(c.isspace() for c in data["source"]))
+    if data != rebuilt or not SHA256.fullmatch(data["sha256"]) or not valid_source:
         raise LabError("approved dataset must match the variable-star data contract and partition")
 
 

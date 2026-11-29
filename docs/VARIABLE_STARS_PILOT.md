@@ -75,7 +75,8 @@ For each object:
 6. Decision, in this order: `correlation_undefined`, `template_not_better_than_null`,
    `correlation_below_threshold`, otherwise `confirmed`.
 
-An object without `good` observations in one survey is reported `unscored` with its reason. The
+An object without `good` observations in one or both surveys is reported `unscored` with its reason
+(`no_good_observations`, `no_good_survey_a_observations`, or `no_good_survey_b_observations`). The
 aggregate MAEs are weighted by confirmation observations. The aggregate metrics are
 `template_mae`, `null_baseline_mae`, `mae_improvement_mag`, `median_phase_correlation` (null when
 none is defined), `confirmed_count`, `non_confirmed_count`, `unscored_count` and

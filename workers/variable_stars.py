@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import statistics
 import subprocess
 import sys
 
@@ -20,7 +21,7 @@ from ._variable_stars_worker import (
 WALL_SECONDS = 10
 SOURCES = ("variable_stars.py", "_variable_stars_worker.py", "_fixture_worker.py")
 REASONS = {"confirmed", "template_not_better_than_null", "correlation_below_threshold", "correlation_undefined"}
-UNSCORED = {"no_good_survey_a_observations", "no_good_survey_b_observations"}
+UNSCORED = {"no_good_observations", "no_good_survey_a_observations", "no_good_survey_b_observations"}
 
 
 class PilotError(RuntimeError):
@@ -79,7 +80,10 @@ def _validate_object(item: dict, rule: dict) -> None:
            and _count(item.get("survey_a_good")) and _count(item.get("survey_b_good")), "per-object counts")
     if item.get("status") == "unscored":
         _check(item.keys() == common and item["reason"] in UNSCORED, "unscored entry")
-        _check((item["reason"] == "no_good_survey_a_observations") == (item["survey_a_good"] == 0)
+        expected_unscored = ("no_good_observations" if item["survey_a_good"] == 0 and item["survey_b_good"] == 0
+                             else "no_good_survey_a_observations" if item["survey_a_good"] == 0
+                             else "no_good_survey_b_observations")
+        _check(item["reason"] == expected_unscored
                and (item["survey_a_good"] == 0 or item["survey_b_good"] == 0), "unscored reason")
         return
     fields = common | {"confirmed", "survey_a_median_mag", "survey_b_median_mag", "template_bins",
@@ -88,7 +92,7 @@ def _validate_object(item: dict, rule: dict) -> None:
     _check(item.keys() == fields and item["status"] == "scored" and item["reason"] in REASONS, "scored entry")
     _check(item["survey_a_good"] > 0 and item["survey_b_good"] > 0, "scored counts")
     bins = item["template_bins"]
-    _check(isinstance(bins, list) and len(bins) == PHASE_BINS
+    _check(isinstance(bins, list) and len(bins) == PHASE_BINS and any(v is not None for v in bins)
            and all(v is None or _real(v) for v in bins) and _real(item["pooled_fallback"]), "template")
     _check(item["fallback_bins"] == [i for i, v in enumerate(bins) if v is None]
            and _count(item["fallback_observations"]) and item["fallback_observations"] <= item["survey_b_good"],
@@ -124,11 +128,16 @@ def _validate_analysis(report: dict) -> None:
            == inventory["object_ids"], "per-object order")
     for item in per_object:
         _validate_object(item, report["rule"])
+    _check(sum(item["survey_a_good"] for item in per_object) == inventory["surveys"][SURVEY_A]["good"]
+           and sum(item["survey_b_good"] for item in per_object) == inventory["surveys"][SURVEY_B]["good"]
+           and sum(item["survey_a_good"] > 0 for item in per_object) == inventory["surveys"][SURVEY_A]["objects_with_good"]
+           and sum(item["survey_b_good"] > 0 for item in per_object) == inventory["surveys"][SURVEY_B]["objects_with_good"],
+           "inventory survey totals")
     scored = [item for item in per_object if item["status"] == "scored"]
     _check(bool(scored), "no scored object")
     coverage = report["coverage"]
     observations = sum(item["survey_b_good"] for item in scored)
-    _check(coverage == {
+    _check(isinstance(coverage, dict) and all(_count(v) for v in coverage.values()) and coverage == {
         "objects": len(per_object), "scored_objects": len(scored), "unscored_objects": len(per_object) - len(scored),
         "scored_observations": observations,
         "fallback_bins": sum(len(item["fallback_bins"]) for item in scored),
@@ -138,6 +147,8 @@ def _validate_analysis(report: dict) -> None:
               "confirmed_count", "non_confirmed_count", "unscored_count", "excluded_observations"}
     _check(isinstance(metrics, dict) and metrics.keys() == fields, "metric fields")
     confirmed = sum(item["confirmed"] for item in scored)
+    _check(all(_count(metrics[k]) for k in ("confirmed_count", "non_confirmed_count", "unscored_count",
+                                            "excluded_observations")), "outcome count types")
     _check(metrics["confirmed_count"] == confirmed and metrics["non_confirmed_count"] == len(scored) - confirmed
            and metrics["unscored_count"] == len(per_object) - len(scored)
            and metrics["excluded_observations"] == inventory["excluded_observations"], "outcome counts")
@@ -148,9 +159,13 @@ def _validate_analysis(report: dict) -> None:
     _check(_real(metrics["mae_improvement_mag"]) and math.isclose(
         metrics["mae_improvement_mag"], metrics["null_baseline_mae"] - metrics["template_mae"],
         rel_tol=1e-9, abs_tol=1e-12), "aggregate improvement")
+    corrs = [item["phase_correlation"] for item in scored if item["phase_correlation"] is not None]
     median = metrics["median_phase_correlation"]
-    defined = any(item["phase_correlation"] is not None for item in scored)
-    _check((median is None) is (not defined) and (median is None or _real(median, -1, 1)), "median correlation")
+    if not corrs:
+        _check(median is None, "median correlation")
+    else:
+        _check(_real(median, -1, 1) and math.isclose(median, statistics.median(corrs), rel_tol=1e-9, abs_tol=1e-12),
+               "median correlation")
 
 
 def _validate(report: object, mode: str, digest: str, size: int, development_sha256: str | None) -> dict:
@@ -190,8 +205,8 @@ def _execute(raw: bytes, mode: str, development_sha256: str | None = None, froze
     args = [sys.executable, "-I", "-S", "-B", "-c", launcher, str(Path(__file__).resolve().parents[1]), mode,
             *params]
     try:
-        process = subprocess.run(args, input=raw, capture_output=True, close_fds=True, cwd="/", env={},
-                                 timeout=WALL_SECONDS, check=False)
+        process = subprocess.run(args, input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 close_fds=True, cwd="/", env={}, timeout=WALL_SECONDS, check=False)
     except subprocess.TimeoutExpired as exc:
         raise PilotError("Variable-star worker exceeded its wall-time limit.") from exc
     except OSError as exc:
@@ -204,8 +219,17 @@ def _execute(raw: bytes, mode: str, development_sha256: str | None = None, froze
         raise PilotError(f"Variable-star worker produced no report (exit {process.returncode}).")
     if len(process.stdout) > MAX_OUTPUT:
         raise PilotError("Variable-star worker output exceeded its budget.")
+    def _unique(pairs: list) -> dict:
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate key in worker JSON")
+        return obj
+
+    def _no_const(name: str) -> None:
+        raise ValueError(f"non-finite constant {name}")
+
     try:
-        report = json.loads(process.stdout)
+        report = json.loads(process.stdout.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_no_const)
     except (UnicodeDecodeError, ValueError) as exc:
         raise PilotError("Invalid variable-star worker JSON.") from exc
     return _validate(report, mode, digest, len(raw), development_sha256)

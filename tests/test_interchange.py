@@ -18,6 +18,7 @@ from packages.discovery.interchange import (
     load_public_results, public_brief, revise_public_result_status, validate_public_brief,
     validate_public_brief_set, validate_public_result_manifest,
 )
+from packages.research_core import workflow
 from packages.research_core.store import LabError
 from tests.test_camels_pilot import StudyCase
 
@@ -192,6 +193,24 @@ class ResultManifestTests(StudyCase):
     def test_inconclusive_outcome_is_preserved(self):
         self.negative("inconclusive")
 
+    def test_superseded_run_reproductions_are_excluded_from_manifest(self):
+        project = self.reviewed_run(request_id="superseded-repro")
+        pid = project["id"]
+        project = self.reproduction(project)
+        project = workflow.revise(self.store, pid, project["revision"], "reopen-analysis", "test", "analysis",
+                                  "Rerun without reproduction")
+        project = workflow.camels_development(self.store, pid, project["revision"], "run-second", "test")
+        project = workflow.decide(self.store, pid, project["revision"], "g4-second", "test", "accepted", "test only")
+        project = self.finish(project, outcome="null")
+        _, bundle = self.export(project)
+        manifest = build_public_result_manifest(bundle, manifest_id="revised-run", title="Revised run",
+                                                rights_statement="Invented.", domain="hydrology")
+        self.assertEqual(manifest["evidence_level"]["level"], "L2")
+        self.assertEqual(manifest["reproductions_summary"], {
+            "total": 0, "independent_reproduced": 0, "conflicting": 0, "outcomes": [],
+            "reserved_evaluations_recorded": 0, "reserved_evaluations_succeeded": 0,
+        })
+
     def test_demo_synthetic_tampered_and_private_content_is_refused(self):
         _, bundle = self.bundle(reproduce=False)
         common = {"manifest_id": "x", "title": "Invented", "rights_statement": "Invented.", "domain": "hydrology"}
@@ -225,9 +244,17 @@ class ManifestValidationTests(unittest.TestCase):
             "private path field": sample_manifest(local_path="/home/alice/x"),
             "demo class": sample_manifest(evidence_class="demo"),
             "synthetic class": sample_manifest(evidence_class="synthetic_walkthrough"),
+            "model suggestion class": sample_manifest(evidence_class="model_suggestion"),
+            "human record class": sample_manifest(evidence_class="human_record"),
             "demo level": sample_manifest(evidence_level=level_demo),
             "L1 level": sample_manifest(evidence_level={"level": "L1", "code": "L1_reviewed", "label_en": "x",
                                                         "label_ko": "x"}),
+            "L3 without independent repro": sample_manifest(
+                evidence_level={"level": "L3", "code": "L3_reproduced", "label_en": "L3", "label_ko": "L3"}),
+            "L2 with independent repro": sample_manifest(
+                reproductions_summary={"total": 1, "independent_reproduced": 1, "conflicting": 0,
+                                       "outcomes": [{"outcome": "reproduced", "independent_data": True}],
+                                       "reserved_evaluations_recorded": 0, "reserved_evaluations_succeeded": 0}),
             "level mismatch": sample_manifest(evidence_level={"level": "L3", "code": "L2_empirical",
                                                               "label_en": "x", "label_ko": "x"}),
             "unverified review": sample_manifest(external_review="peer_reviewed"),
@@ -235,8 +262,14 @@ class ManifestValidationTests(unittest.TestCase):
             "outcome": sample_manifest(outcome="positive"),
             "html": sample_manifest(title="<img src=x onerror=alert(1)>"),
             "path in limitation": sample_manifest(limitations=["See C:\\Users\\alice\\lab"]),
+            "colon path": sample_manifest(limitations=["path:/home/alice/lab"]),
+            "bracket path": sample_manifest(limitations=["[/home/alice/lab]"]),
             "lab path": sample_manifest(ai_disclosure="Stored in ~/.local/share/open-agentic-lab"),
             "http source": sample_manifest(dataset={**sample_manifest()["dataset"], "source": "http://x.org"}),
+            "localhost source": sample_manifest(dataset={**sample_manifest()["dataset"], "source": "https://localhost/x"}),
+            "loopback ip source": sample_manifest(dataset={**sample_manifest()["dataset"], "source": "https://127.0.0.1:8766/x"}),
+            "ipv6 loopback source": sample_manifest(dataset={**sample_manifest()["dataset"], "source": "https://[::1]/x"}),
+            "single label host": sample_manifest(dataset={**sample_manifest()["dataset"], "source": "https://intranet/x"}),
             "nan metric": sample_manifest(metrics={"x": float("nan")}),
             "claim id leak": sample_manifest(claims=[{**sample_manifest()["claims"][0], "evidence_ids": ["r1"]}]),
             "repro counts": sample_manifest(reproductions_summary={
@@ -273,6 +306,15 @@ class ManifestValidationTests(unittest.TestCase):
                 "dangling": [new],
                 "still active": [sample_manifest("old-entry"), new],
                 "double": [old, new, sample_manifest("other", supersedes_manifest_id="old-entry", status_note="x")],
+                "two cycle": [
+                    sample_manifest("cyc-a", status="corrected", supersedes_manifest_id="cyc-b", status_note="x"),
+                    sample_manifest("cyc-b", status="corrected", supersedes_manifest_id="cyc-a", status_note="y"),
+                ],
+                "three cycle": [
+                    sample_manifest("c-1", status="corrected", supersedes_manifest_id="c-2", status_note="x"),
+                    sample_manifest("c-2", status="corrected", supersedes_manifest_id="c-3", status_note="y"),
+                    sample_manifest("c-3", status="corrected", supersedes_manifest_id="c-1", status_note="z"),
+                ],
                 "unknown candidate": [sample_manifest(candidate_id="not-listed")],
                 "candidate domain": [sample_manifest(domain="hydrology")],
             }
@@ -312,12 +354,26 @@ class PortalResultsTests(unittest.TestCase):
         old = sample_manifest("old-entry", status="corrected", status_note="Invented correction notice.")
         new = sample_manifest("new-entry", outcome="null", supersedes_manifest_id="old-entry",
                               status_note="Invented corrected version.")
-        gone = sample_manifest("gone-entry", outcome="supportive", status="retracted",
-                               status_note="Invented retraction notice.",
-                               evidence_level={"level": "L3", "code": "L3_reproduced",
-                                               "label_en": "Independently reproduced (L3)",
-                                               "label_ko": "독립 재현 확인 (L3)"})
-        own = sample_manifest("own-question", outcome="inconclusive", candidate_id=None, domain="hydrology")
+        gone = sample_manifest(
+            "gone-entry", outcome="supportive", status="retracted",
+            status_note="Invented retraction notice.",
+            evidence_level={"level": "L3", "code": "L3_reproduced",
+                            "label_en": "Independently reproduced (L3)",
+                            "label_ko": "독립 재현 확인 (L3)"},
+            reproductions_summary={"total": 1, "independent_reproduced": 1, "conflicting": 0,
+                                   "outcomes": [{"outcome": "reproduced", "independent_data": True}],
+                                   "reserved_evaluations_recorded": 0, "reserved_evaluations_succeeded": 0},
+        )
+        own = sample_manifest(
+            "own-question", outcome="inconclusive", candidate_id=None, domain="hydrology",
+            reproductions_summary={"total": 0, "independent_reproduced": 0, "conflicting": 0, "outcomes": [],
+                                   "reserved_evaluations_recorded": 0, "reserved_evaluations_succeeded": 0},
+            external_review={"status": "human_verified_reference", "checked_on": "2026-11-29",
+                             "reference_url": "https://example.org/review", "note": "Human review note."},
+            publication={"status": "preprint", "checked_on": "2026-11-29",
+                         "reference_url": "https://example.org/preprint", "note": "Preprint record."},
+            limitations=["Invented software fixture; not a research result.", 'MAE < 0.5 & "quoted" limit'],
+        )
         site = self.root / "site"
         build(site, results_dir=write_results(self.root / "results", old, new, gone, own))
 
@@ -347,7 +403,20 @@ class PortalResultsTests(unittest.TestCase):
         self.assertIn('href="result-old-entry.html"', (site / "result-new-entry.html").read_text())
         self.assertIn("Invented retraction notice.", (site / "result-gone-entry.html").read_text())
         self.assertIn('href="variable-stars.html"', old_page)
-        self.assertIn("Researcher&#x27;s own question", (site / "result-own-question.html").read_text())
+        own_page = (site / "result-own-question.html").read_text()
+        self.assertIn("Researcher&#x27;s own question", own_page)
+        self.assertNotIn("<ul></ul>", own_page)
+        self.assertIn("Human-verified reference", own_page)
+        self.assertIn("Preprint", own_page)
+        self.assertIn("MAE &lt; 0.5 &amp; &quot;quoted&quot; limit", own_page)
+        own_ko = (site / "result-own-question.ko.html").read_text()
+        self.assertIn("탐색적 개발 표본", own_ko)
+        self.assertIn("개발 표본 추정", own_ko)
+        self.assertIn("사람이 확인한 참고자료", own_ko)
+        self.assertIn("프리프린트", own_ko)
+        self.assertIn("서술적", own_ko)
+        self.assertIn("반박됨", own_ko)
+        self.assertIn("실패", (site / "result-old-entry.ko.html").read_text())
 
         detail = (site / "variable-stars.html").read_text()
         self.assertIn("3 listed result(s) and 3 recorded reproduction(s)", detail)

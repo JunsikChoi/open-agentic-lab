@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from packages.research_core import evidence
 from packages.research_core.protocol import CLAIM_STATUSES, CLAIM_TYPES, OUTCOMES, REPRODUCTION_OUTCOMES
 from packages.research_core.store import DOMAINS, LabError
 
@@ -60,7 +62,7 @@ MARKUP = re.compile(r"<[A-Za-z!/?]|&#|&[A-Za-z]+;|javascript\s*:|vbscript\s*:|\b
                     r"|\bfile:/",
                     re.IGNORECASE)
 LOCAL_PATH = re.compile(
-    r"(?:^|[\s(\"'=,;])(?:~[/\\]|/(?:home|Users|root|tmp|var|private|mnt|media|opt|srv|etc|run)/"
+    r"(?:^|[\s(\[\"'=,;:])(?:~[/\\]|/(?:home|Users|root|tmp|var|private|mnt|media|opt|srv|etc|run)/"
     r"|[A-Za-z]:[\\/]|\\\\[A-Za-z0-9])|\.local/share/open-agentic-lab|OAL_DATA_DIR")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -123,6 +125,17 @@ def _public_link(value: object, name: str) -> str:
     if (parts.scheme != "https" or not parts.hostname or parts.username is not None
             or parts.password is not None or port == 0 or "@" in parts.netloc):
         _fail(f"{name} requires a public HTTPS link without credentials")
+    host = parts.hostname.rstrip(".").lower()
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if (host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
+                or "." not in host):
+            _fail(f"{name} requires a public HTTPS host")
+    else:
+        if (address.is_loopback or address.is_private or address.is_link_local
+                or address.is_multicast or address.is_reserved or address.is_unspecified):
+            _fail(f"{name} requires a public HTTPS host")
     return value
 
 
@@ -388,8 +401,9 @@ def validate_public_result_manifest(data: bytes | str | Mapping) -> dict:
     _text(record["question"], "question", 2000)
     evidence_class = record["evidence_class"]
     if (not isinstance(evidence_class, str) or not TOKEN.fullmatch(evidence_class)
-            or evidence_class == "demo" or "synthetic" in evidence_class or "demo" in evidence_class):
-        _fail("demonstration or synthetic evidence cannot be listed as a public scientific result")
+            or evidence_class in ("demo", "model_suggestion", "human_record")
+            or "synthetic" in evidence_class or "demo" in evidence_class):
+        _fail("demonstration, synthetic or non-empirical evidence cannot be listed as a public scientific result")
     level = _evidence_level(record["evidence_level"])
     if level["level"] not in ("L2", "L3"):
         _fail("a public result manifest requires an accepted empirical analysis (L2 or L3)")
@@ -403,7 +417,9 @@ def validate_public_result_manifest(data: bytes | str | Mapping) -> dict:
     _dataset(record["dataset"])
     _metrics(record["metrics"])
     _claims(record["claims"])
-    _reproductions(record["reproductions_summary"])
+    repro = _reproductions(record["reproductions_summary"])
+    if (level["level"] == "L3") != (repro["independent_reproduced"] > 0):
+        _fail("L3 evidence_level requires at least one independent reproduction, and L2 cannot claim one")
     limitations = record["limitations"]
     if not isinstance(limitations, list) or not 1 <= len(limitations) <= 32:
         _fail("limitations requires 1–32 entries")
@@ -476,8 +492,10 @@ def build_public_result_manifest(
     manuscript = stages["manuscript"]["artifact"]["payload"]["content"]
     resolved_domain, resolved_candidate = _resolve_domain(candidate_id, domain)
     level = contents["evidence_level"]
-    reproductions = [record["payload"] for record in contents["reproductions"]]
-    reserved = [record["payload"] for record in contents["reserved_evaluations"]]
+    analysis = stages["analysis"]["artifact"]
+    reproductions = [record["payload"] for record in evidence.current_reproductions(contents["reproductions"], analysis)]
+    reserved = [record["payload"]
+                for record in evidence.lineage_reserved_evaluations(contents["reserved_evaluations"], analysis)]
     metrics = {key: value for key, value in (run.get("metrics") or {}).items()
                if value is None or (type(value) in (int, float))}
     manifest: dict[str, Any] = {
@@ -569,6 +587,14 @@ def load_public_results(directory: Path) -> list[dict]:
         if manifests[target]["status"] == "active":
             _fail(f"{target} is superseded but still marked active; mark it corrected or retracted")
         superseded[target] = manifest["manifest_id"]
+    for start in manifests:
+        seen = {start}
+        current = manifests[start].get("supersedes_manifest_id")
+        while current is not None:
+            if current in seen:
+                _fail(f"circular supersedes_manifest_id cycle involving {current}")
+            seen.add(current)
+            current = manifests[current].get("supersedes_manifest_id")
     known = {row["id"]: row for row in candidates()}
     for manifest in manifests.values():
         candidate = manifest.get("candidate_id")

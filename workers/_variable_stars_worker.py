@@ -160,7 +160,10 @@ def pearson(xs: list[float], ys: list[float]) -> float | None:
     syy = math.fsum((y - my) ** 2 for y in ys)
     if sxx <= 0 or syy <= 0:
         return None
-    r = math.fsum((x - mx) * (y - my) for x, y in zip(xs, ys)) / math.sqrt(sxx * syy)
+    denom = math.sqrt(sxx) * math.sqrt(syy)
+    if denom <= 0 or not math.isfinite(denom):
+        return None
+    r = math.fsum((x - mx) * (y - my) for x, y in zip(xs, ys)) / denom
     return max(-1.0, min(1.0, r))
 
 
@@ -171,7 +174,10 @@ def score_object(object_id: str, entry: dict) -> dict:
     result = {"object_id": object_id, "period_days": period_days,
               "survey_a_good": len(a), "survey_b_good": len(b)}
     if not a or not b:
-        reason = "no_good_survey_a_observations" if not a else "no_good_survey_b_observations"
+        if not a and not b:
+            reason = "no_good_observations"
+        else:
+            reason = "no_good_survey_a_observations" if not a else "no_good_survey_b_observations"
         return {**result, "status": "unscored", "reason": reason}
     a_center, a_bins = _centered_bins(a, period_days)
     b_center, b_bins = _centered_bins(b, period_days)

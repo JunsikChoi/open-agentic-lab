@@ -49,8 +49,49 @@ OUTCOME_TEXT = {
     "not_evaluated": ("평가 안 함", "Not evaluated"),
 }
 STATUS_TEXT = {"corrected": ("정정됨", "Corrected"), "retracted": ("철회됨", "Retracted")}
+OUTCOME_SCOPE_TEXT = {
+    "exploratory_development": ("탐색적 개발 표본", "Exploratory development"),
+    "not_evaluated": ("평가 안 함", "Not evaluated"),
+}
+EVIDENCE_CLASS_TEXT = {
+    "development_estimate": ("개발 표본 추정", "Development estimate"),
+    "independent_evaluation": ("독립 평가", "Independent evaluation"),
+    "empirical_analysis": ("실증 분석", "Empirical analysis"),
+}
+CLAIM_TYPE_TEXT = {
+    "descriptive": ("서술적", "Descriptive"),
+    "predictive": ("예측", "Predictive"),
+    "causal": ("인과", "Causal"),
+    "novelty": ("신규성", "Novelty"),
+    "methodological": ("방법론적", "Methodological"),
+}
+CLAIM_STATUS_TEXT = {
+    "supported": ("지지됨", "Supported"),
+    "qualified": ("조건부 지지", "Qualified"),
+    "contradicted": ("반박됨", "Contradicted"),
+    "insufficient": ("근거 불충분", "Insufficient"),
+}
+REPRO_OUTCOME_TEXT = {
+    "reproduced": ("재현됨", "Reproduced"),
+    "partially_reproduced": ("부분 재현", "Partially reproduced"),
+    "failed": ("실패", "Failed"),
+    "contradictory": ("상충", "Contradictory"),
+}
+REFERENCE_STATUS_TEXT = {
+    "human_verified_reference": ("사람이 확인한 참고자료", "Human-verified reference"),
+    "deposited": ("기탁됨", "Deposited"),
+    "preprint": ("프리프린트", "Preprint"),
+    "submitted": ("투고됨", "Submitted"),
+    "accepted": ("채택됨", "Accepted"),
+    "published": ("출판됨", "Published"),
+}
 NAV = {"index": ("연구 질문", "Research questions"), "results": ("공개 결과", "Results"),
        "contribute": ("참여 안내", "Contribute")}
+
+
+def _label(lang: Language, table: dict[str, tuple[str, str]], value: str) -> str:
+    pair = table.get(value)
+    return escape(lang.text(*pair) if pair else value)
 
 
 def _link(href: str, label: str, *, current: bool = False) -> str:
@@ -218,7 +259,7 @@ def _reference_text(lang: Language, value: object, default: tuple[str, str]) -> 
     t = lang.text
     if not isinstance(value, dict):
         return escape(t(*default))
-    return (f"{escape(value['status'])} · {_link(value['reference_url'], value['reference_url'])} · "
+    return (f"{_label(lang, REFERENCE_STATUS_TEXT, value['status'])} · {_link(value['reference_url'], value['reference_url'])} · "
             f"{t('사람이 확인한 날짜', 'checked by a person on')} {escape(value['checked_on'])} · "
             f"{escape(value['note'])} ({t('포털은 이 참고자료를 검증하지 않습니다', 'the portal does not verify this reference')})")
 
@@ -251,14 +292,16 @@ def _result_detail(lang: Language, manifest: dict, by_id: dict[str, dict], super
     method, dataset = manifest["method"], manifest["dataset"]
     metrics = "".join(f"<dt>{escape(key)}</dt><dd>{_number(value)}</dd>" for key, value in manifest["metrics"].items())
     claims = "".join(
-        f"<li>{escape(claim['text'])}<br><small>{escape(claim['claim_type'] or t('유형 미지정', 'type not stated'))} · "
-        f"{escape(claim['status'] or t('상태 미지정', 'status not stated'))}"
+        f"<li>{escape(claim['text'])}<br><small>"
+        f"{_label(lang, CLAIM_TYPE_TEXT, claim['claim_type']) if claim['claim_type'] else t('유형 미지정', 'type not stated')} · "
+        f"{_label(lang, CLAIM_STATUS_TEXT, claim['status']) if claim['status'] else t('상태 미지정', 'status not stated')}"
         f"{' · ' + escape(claim['limitations']) if claim['limitations'] else ''}</small></li>"
         for claim in manifest["claims"]) or f"<li>{t('기록된 주장이 없습니다.', 'No claim recorded.')}</li>"
     repro = manifest["reproductions_summary"]
-    outcomes = "".join(f"<li>{escape(item['outcome'])} · "
+    outcomes = "".join(f"<li>{_label(lang, REPRO_OUTCOME_TEXT, item['outcome'])} · "
                        f"{t('독립 자료', 'independent data') if item['independent_data'] else t('같은 자료', 'same data')}</li>"
                        for item in repro["outcomes"])
+    outcomes_list = f"<ul>{outcomes}</ul>" if outcomes else ""
     limitations = "".join(f"<li>{escape(item)}</li>" for item in manifest["limitations"])
     download = f"{_result_slug(manifest)}.json"
     digest = canonical_digest(manifest)
@@ -269,9 +312,9 @@ def _result_detail(lang: Language, manifest: dict, by_id: dict[str, dict], super
 <p><a download href="{download}">{t('정규화된 JSON 결과 명세 내려받기 (영문)', 'Download canonical JSON result manifest (English)')}</a></p>
 <section><h2>{t('연구 질문', 'Question')}</h2><p>{escape(manifest['question'])}</p><p>{t('출발점', 'Origin')}: {origin}</p></section>
 <section><h2>{t('결과와 근거 수준', 'Outcome and evidence level')}</h2><dl>
-<dt>{t('결과', 'Outcome')}</dt><dd>{t(*OUTCOME_TEXT[manifest['outcome']])} ({escape(manifest['outcome_scope'])})</dd>
+<dt>{t('결과', 'Outcome')}</dt><dd>{t(*OUTCOME_TEXT[manifest['outcome']])} ({_label(lang, OUTCOME_SCOPE_TEXT, manifest['outcome_scope'])})</dd>
 <dt>{t('근거 수준', 'Evidence level')}</dt><dd>{escape(level['label_ko'] if lang is Language.KO else level['label_en'])}</dd>
-<dt>{t('근거 유형', 'Evidence class')}</dt><dd>{escape(manifest['evidence_class'])}</dd>
+<dt>{t('근거 유형', 'Evidence class')}</dt><dd>{_label(lang, EVIDENCE_CLASS_TEXT, manifest['evidence_class'])}</dd>
 <dt>{t('외부 검토', 'External review')}</dt><dd>{_reference_text(lang, manifest['external_review'], ('외부 검토 없음 · 동료 심사 전', 'Not obtained · not peer-reviewed'))}</dd>
 <dt>{t('출판', 'Publication')}</dt><dd>{_reference_text(lang, manifest['publication'], ('출판되지 않음', 'Not published'))}</dd>
 </dl></section>
@@ -285,7 +328,7 @@ def _result_detail(lang: Language, manifest: dict, by_id: dict[str, dict], super
 <section><h2>{t('재현과 독립 평가', 'Reproductions and independent evaluation')}</h2>
 <p>{t(f"재현 기록 {repro['total']}건 · 독립 자료 재현 {repro['independent_reproduced']}건 · 상충 {repro['conflicting']}건 · 예비 표본 평가 {repro['reserved_evaluations_succeeded']}/{repro['reserved_evaluations_recorded']}건 성공",
       f"{repro['total']} reproduction(s) recorded · {repro['independent_reproduced']} independent reproduction(s) · {repro['conflicting']} conflicting · {repro['reserved_evaluations_succeeded']} of {repro['reserved_evaluations_recorded']} reserved evaluation(s) succeeded")}</p>
-<ul>{outcomes}</ul><p>{t('재현 기록은 연구자가 남긴 기록이며 포털이 다시 실행하지 않았습니다.', 'Reproduction records are operator-recorded; the portal did not re-execute them.')}</p></section>
+{outcomes_list}<p>{t('재현 기록은 연구자가 남긴 기록이며 포털이 다시 실행하지 않았습니다.', 'Reproduction records are operator-recorded; the portal did not re-execute them.')}</p></section>
 <section><h2>{t('한계', 'Limitations')}</h2><ul>{limitations}</ul></section>
 <section><h2>{t('AI 사용 공개', 'AI assistance disclosure')}</h2><p>{escape(manifest['ai_disclosure'])}</p></section>
 <section><h2>{t('사용권과 무결성', 'Rights and integrity')}</h2><p>{escape(manifest['rights_statement'])}</p><dl>
