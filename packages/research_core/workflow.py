@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from workers import camels_kr
 from workers.fixture import FixtureError, run_fixture
 
-from . import camels_pilot
+from . import camels_pilot, evidence
 from .store import Conflict, LabError, Store
 
 from .protocol import (
@@ -16,7 +16,10 @@ from .protocol import (
     evidence_record_error, json_digest, record_ref, validate_content, validate_fixture_inputs,
     validate_reproduction, validate_text,
 )
-from .reproduction import verification_instructions, verify_bundle as verify_bundle
+from .reproduction import (
+    EMPIRICAL_KIND, empirical_limitations, empirical_verification_instructions, verification_instructions,
+    verify_bundle as verify_bundle,
+)
 
 def _state(records: Sequence[dict]) -> tuple[dict, dict]:
     current, decisions = {}, {}
@@ -276,16 +279,48 @@ def _release_contents(project: dict, records: list[dict]) -> dict:
     if project["stage"] != "ready" or set(inputs) != ARTIFACT_KINDS.keys():
         raise LabError("a local release requires all seven current gate decisions")
     run = inputs["analysis"]
-    if run["kind"] != "run" or run["payload"]["evidence_class"] != "demo":
-        raise LabError("only synthetic software walkthrough export is implemented")
+    if run["kind"] != "run" or run["payload"].get("status") != "succeeded":
+        raise LabError("a local release requires an accepted successful analysis run")
     decisions = _state(records)[1]
     # Copy only active, explicitly reviewed artifacts. Exclude project metadata, origin,
     # discarded revisions, private audit history and model suggestions.
     stages = {key: {"artifact": inputs[key], "decision": decisions[key]} for key in ARTIFACT_KINDS}
-    return {"schema_version": 1, "kind": "synthetic_software_walkthrough", "scope": "local_export_only",
-            "evidence_class": "demo", "empirical_outcome": "not_evaluated",
-            "limitations": "Only a software fixture was evaluated. No independent empirical result.",
-            "reproduction": verification_instructions(), "stages": stages}
+    if run["payload"]["evidence_class"] == "demo":
+        return {"schema_version": 1, "kind": "synthetic_software_walkthrough", "scope": "local_export_only",
+                "evidence_class": "demo", "empirical_outcome": "not_evaluated",
+                "limitations": "Only a software fixture was evaluated. No independent empirical result.",
+                "reproduction": verification_instructions(), "stages": stages}
+    return _empirical_contents(records, inputs, stages)
+
+
+def _empirical_contents(records: list[dict], inputs: dict, stages: dict) -> dict:
+    """A reviewed observational study, labeled exactly as recorded, including negative outcomes.
+
+    The contents are a pure function of the journal so that the approval digest can be recomputed.
+    Every reproduction and reserved evaluation is disclosed, including historical and failed ones.
+    """
+    reproductions = [r for r in records if r["kind"] == "reproduction_report"]
+    reserved = [r for r in records if r["kind"] == "reserved_evaluation"]
+    claims = evidence.normalize_claims(inputs["manuscript"])
+    included = {r["id"] for r in (*inputs.values(), *reproductions, *reserved)}
+    by_id = {r["id"]: r for r in records}
+    cited = [by_id[rid] for rid in evidence.claim_record_ids(claims) if rid not in included]
+    gate = stages["validation"]["decision"]["payload"]
+    return {
+        "schema_version": 1, "kind": EMPIRICAL_KIND, "scope": "local_export_only",
+        "evidence_class": inputs["analysis"]["payload"]["evidence_class"],
+        "evidence_level": evidence.evidence_level(current_artifacts(records), inputs, records),
+        "outcome": gate["outcome"], "outcome_scope": gate["outcome_scope"], "claims": claims,
+        "reproductions": reproductions, "reserved_evaluations": reserved, "evidence_records": cited,
+        "external_review": "not_obtained", "publication": "not_published",
+        "limitations": empirical_limitations(stages),
+        "reproduction": empirical_verification_instructions(), "stages": stages,
+    }
+
+
+def release_kind(project: dict, records: list[dict]) -> str:
+    """Name the bundle an export approval would cover, or raise the reason it is unavailable."""
+    return _release_contents(project, records)["kind"]
 
 
 def approve_export(store: Store, id: str, revision: int, request_id: str, actor: str,
@@ -303,6 +338,8 @@ def approve_export(store: Store, id: str, revision: int, request_id: str, actor:
                 "draft": record_ref(draft),
                 "draft_sha256": hashlib.sha256(draft["payload"]["content"]["draft"].encode()).hexdigest(),
                 "bundle_sha256": json_digest(bundle)}
+        if bundle["kind"] == EMPIRICAL_KIND:
+            body["bundle_kind"] = EMPIRICAL_KIND
         return {"status": "approved"}, [{"kind": "export_approval", "payload": body}]
 
     return store.mutate(id, revision, request_id, "approve_export", {

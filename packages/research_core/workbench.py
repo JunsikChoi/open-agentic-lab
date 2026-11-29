@@ -494,21 +494,23 @@ def project_workbench(store: Store, project_id: str) -> dict[str, Any]:
         })
 
     analysis_action = analysis_stage_action(store.directory, project, records) if project["stage"] == "analysis" else None
-    is_demo_analysis = (
-        active.get("analysis", {}).get("payload", {}).get("evidence_class") == "demo"
-        and "analysis" in accepted
-    )
-    all_gates_accepted = project["stage"] == "ready" and set(accepted) == set(ARTIFACT_KINDS)
+    export_kind, export_reason = None, None
+    if project["stage"] != "ready":
+        export_reason = "Local export becomes available after G1–G7 acceptance."
+    else:
+        try:
+            export_kind = workflow.release_kind(project, records)
+        except LabError as exc:
+            export_reason = str(exc)
+    approved = bool(export_kind and project["status"] == "approved")
     export_state = {
-        "eligible": bool(all_gates_accepted and is_demo_analysis),
-        "approved": bool(all_gates_accepted and is_demo_analysis and project["status"] == "approved"),
-        "can_approve": bool(all_gates_accepted and is_demo_analysis and project["status"] != "approved"),
-        "can_export": bool(all_gates_accepted and is_demo_analysis and project["status"] == "approved"),
-        "reason": (
-            None
-            if all_gates_accepted and is_demo_analysis
-            else "Local export bundle is currently supported after G1–G7 acceptance on the synthetic walkthrough."
-        ),
+        "eligible": export_kind is not None,
+        "kind": export_kind,
+        "scope": "local_export_only",
+        "approved": approved,
+        "can_approve": bool(export_kind and not approved),
+        "can_export": approved,
+        "reason": export_reason,
     }
 
     enriched_records = [{**r, "standing": standings.get(r["id"], "recorded")} for r in records]
