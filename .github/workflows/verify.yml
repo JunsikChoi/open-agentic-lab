@@ -26,7 +26,7 @@ jobs:
           consumer/bin/python -m apps.portal "$RUNNER_TEMP/public-catalogue"
           consumer/bin/python -c 'from workers.fixture import run_fixture; assert run_fixture()["metrics"]["baseline_mae"] == 1.7'
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
