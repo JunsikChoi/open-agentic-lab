@@ -13,7 +13,8 @@ from .store import Conflict, LabError, Store
 from .protocol import (
     ARTIFACT_KINDS, OUTCOMES, STAGES,
     DEMO_SHA256 as DEMO_SHA256, EXAMPLE_INPUTS as EXAMPLE_INPUTS,
-    json_digest, record_ref, validate_content, validate_fixture_inputs, validate_text,
+    evidence_record_error, json_digest, record_ref, validate_content, validate_fixture_inputs,
+    validate_reproduction, validate_text,
 )
 from .reproduction import verification_instructions, verify_bundle as verify_bundle
 
@@ -78,6 +79,62 @@ def _check_prior_holdouts(content: dict, protocol: dict, records: list[dict]) ->
             raise LabError("the revised confirmatory protocol reuses a previously frozen evaluation group")
 
 
+def _resolve_claims(claims: list[dict], records: list[dict]) -> list[dict]:
+    """Pin each cited record by ID and digest; unknown or non-evidentiary records are refused."""
+    by_id = {record["id"]: record for record in records}
+    resolved = []
+    for claim in claims:
+        refs = {}
+        for key, relation in (("evidence_ids", "supports"), ("counter_evidence_ids", "contradicts")):
+            refs[relation] = []
+            for record_id in claim[key]:
+                record = by_id.get(record_id)
+                if record is None:
+                    raise LabError(f"claim {claim['id']!r} cites unknown record {record_id!r} in this project")
+                reason = evidence_record_error(record)
+                if reason:
+                    raise LabError(f"claim {claim['id']!r} cannot cite record {record_id!r}: {reason}")
+                refs[relation].append(record_ref(record))
+        resolved.append({"claim_id": claim["id"], **refs})
+    return resolved
+
+
+def _clear_approval(project: dict) -> dict:
+    """A new verification record changes the exportable contents; a prior export approval lapses."""
+    return {"status": "draft"} if project["status"] == "approved" else {}
+
+
+def record_reproduction(store: Store, id: str, revision: int, request_id: str, actor: str, report: dict) -> dict:
+    """Record an operator-supplied reproduction attempt of one succeeded run, whatever its outcome."""
+    validate_text(actor, "actor", 120)
+    validate_reproduction(report)
+
+    def apply(project, records):
+        run = next((r for r in records if r["id"] == report["analysis_record_id"]), None)
+        if run is None or run["kind"] != "run":
+            raise LabError("analysis_record_id must identify an analysis run in this project")
+        if run["payload"].get("status") != "succeeded":
+            raise LabError("only a succeeded analysis run can be reproduced")
+        result = run["payload"].get("result") or {}
+        original_dataset = result.get("dataset_sha256")
+        original_method = (result.get("method") or {}).get("sha256")
+        if report["independent_data"] and report["dataset_sha256"] == original_dataset:
+            raise LabError("independent_data cannot be true when the dataset digest equals the original run's")
+        body = {
+            "actor": actor, "reproducer": report["reproducer"], "analysis": record_ref(run),
+            "evidence_class": "demo" if run["payload"]["evidence_class"] == "demo" else "reproduction_report",
+            "method_sha256": report["method_sha256"], "dataset_sha256": report["dataset_sha256"],
+            "method_matches_original": report["method_sha256"] == original_method,
+            "dataset_matches_original": report["dataset_sha256"] == original_dataset,
+            "independent_data": report["independent_data"], "outcome": report["outcome"],
+            "metrics": report["metrics"], "original_metrics": result.get("metrics"), "notes": report["notes"],
+            "verification": "operator_recorded",
+        }
+        return _clear_approval(project), [{"kind": "reproduction_report", "payload": body}]
+
+    return store.mutate(id, revision, request_id, "record_reproduction", {"actor": actor, "report": report}, apply)
+
+
 def submit(store: Store, id: str, revision: int, request_id: str, actor: str, content: dict) -> dict:
     validate_text(actor, "actor", 120)
 
@@ -98,6 +155,8 @@ def submit(store: Store, id: str, revision: int, request_id: str, actor: str, co
             body["question"] = project["question"]
         if stage == "manuscript":
             body["claim_basis"] = record_ref(inputs[content["basis_stage"]])
+            if "claims" in content:
+                body["claim_refs"] = _resolve_claims(content["claims"], records)
         return {"status": "review_pending"}, [{"kind": "artifact", "payload": body}]
 
     return store.mutate(id, revision, request_id, "submit", {"actor": actor, "content": content}, apply)

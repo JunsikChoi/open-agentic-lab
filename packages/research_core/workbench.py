@@ -12,7 +12,7 @@ from packages.discovery.catalogue import CRITERIA, REVIEW_CHECKS
 from packages.discovery.translations import brief_text
 from packages.providers import MAX_PROJECT_CALLS, MAX_ROLE_CALLS, MAX_SUGGESTION_CHARS, _authorize_attempt
 from packages.providers.adapters import ROLES
-from packages.research_core import camels_pilot, workflow
+from packages.research_core import camels_pilot, evidence, workflow
 from packages.research_core.protocol import ARTIFACT_KINDS, EXAMPLE_INPUTS, OUTCOMES, STAGES
 from packages.research_core.store import DOMAINS, SCHEMA_VERSION, LabError, Store
 from packages.research_core.workspace import analysis_stage_action, workspace_snapshot
@@ -132,47 +132,23 @@ def record_standings(project: dict, records: list[dict], active: dict, accepted:
                 and project["status"] == "approved"
             )
             standings[record["id"]] = "current_export_approval" if valid else "expired_export_approval"
+        elif kind == "reproduction_report":
+            analysis = accepted.get("analysis")
+            current_run = bool(analysis and payload.get("analysis") == {"id": analysis["id"], "sha256": analysis["sha256"]})
+            standings[record["id"]] = "current_lineage" if current_run else "historical_lineage"
+        elif kind == "reserved_evaluation":
+            analysis = accepted.get("analysis")
+            current_run = bool(analysis and payload.get("development_run") == {"id": analysis["id"],
+                                                                                "sha256": analysis["sha256"]})
+            standings[record["id"]] = "current_lineage" if current_run else "historical_lineage"
         else:
             standings[record["id"]] = "recorded"
     return standings
 
 
-def evidence_level(active: dict, accepted: dict) -> dict[str, Any]:
-    """Derive truthful evidence level strictly from reviewed records."""
-    hypothesis = active.get("hypothesis")
-    illustrative = bool(hypothesis and hypothesis["payload"]["content"].get("study_type") == "illustrative")
-    if illustrative or any(item["payload"].get("evidence_class") == "demo" for item in active.values()):
-        return {
-            "code": "synthetic_demo",
-            "level": "DEMO",
-            "synthetic": True,
-            "label_en": "Illustrative · synthetic workflow",
-            "label_ko": "합성 데이터 절차 예시",
-        }
-    analysis = accepted.get("analysis")
-    if analysis and analysis["payload"].get("evidence_class") == "development_estimate":
-        return {
-            "code": "L2_development",
-            "level": "L2",
-            "synthetic": False,
-            "label_en": "Initial development result (L2) · Independent evaluation pending",
-            "label_ko": "개발 표본 초기 결과 (L2) · 독립 평가 대기",
-        }
-    if {"literature", "hypothesis"}.issubset(accepted):
-        return {
-            "code": "L1_reviewed",
-            "level": "L1",
-            "synthetic": False,
-            "label_en": "Background reviewed (L1)",
-            "label_ko": "연구 배경 검토 완료 (L1)",
-        }
-    return {
-        "code": "L0_proposed",
-        "level": "L0",
-        "synthetic": False,
-        "label_en": "Proposed (L0)",
-        "label_ko": "연구 제안 (L0)",
-    }
+def evidence_level(active: dict, accepted: dict, records: list[dict] | tuple = ()) -> dict[str, Any]:
+    """Derive truthful evidence level strictly from reviewed records (see ``evidence.evidence_level``)."""
+    return evidence.evidence_level(active, accepted, records)
 
 
 def provider_accounting(records: list[dict]) -> dict[str, Any]:
@@ -237,7 +213,19 @@ def _node_label(record: dict) -> str:
         return f"{payload.get('role', 'agent')} ({payload.get('status', '')})"
     if kind == "export_approval":
         return "Local export approval"
+    if kind == "reproduction_report":
+        return f"Reproduction ({payload.get('outcome', '')})"
+    if kind == "reserved_evaluation":
+        return f"Reserved-basin evaluation ({payload.get('status', '')})"
     return kind
+
+
+def _node_stage(kind: str) -> str:
+    if kind == "export_approval":
+        return "ready"
+    if kind in ("reproduction_report", "reserved_evaluation"):
+        return "validation"
+    return "origin"
 
 
 def build_provenance_graph(records: list[dict], standings: dict[str, str]) -> dict[str, Any]:
@@ -269,7 +257,7 @@ def build_provenance_graph(records: list[dict], standings: dict[str, str]) -> di
             "id": rid,
             "kind": record["kind"],
             "revision": record["revision"],
-            "stage": payload.get("stage") or payload.get("from_stage") or ("ready" if record["kind"] == "export_approval" else "origin"),
+            "stage": payload.get("stage") or payload.get("from_stage") or _node_stage(record["kind"]),
             "label": _node_label(record),
             "status": payload.get("status") or payload.get("decision"),
             "standing": standings.get(rid, "recorded"),
@@ -294,6 +282,18 @@ def build_provenance_graph(records: list[dict], standings: dict[str, str]) -> di
             add_edge(src, rid, "supports")
         if src := valid_ref(payload.get("draft")):
             add_edge(src, rid, "approves")
+        for claim in payload.get("claim_refs") or ():
+            if not isinstance(claim, dict):
+                continue
+            for relation in ("supports", "contradicts"):
+                for ref in claim.get(relation) or ():
+                    if src := valid_ref(ref):
+                        add_edge(src, rid, relation)
+        if record["kind"] == "reproduction_report" and (target := valid_ref(payload.get("analysis"))):
+            outcome = payload.get("outcome")
+            add_edge(rid, target, "reproduces" if outcome in ("reproduced", "partially_reproduced") else "contradicts")
+        if record["kind"] == "reserved_evaluation" and (src := valid_ref(payload.get("development_run"))):
+            add_edge(src, rid, "evaluated_by")
         if res_id := payload.get("reservation_id"):
             if isinstance(res_id, str):
                 add_edge(res_id, rid, "completes")
@@ -409,13 +409,66 @@ def _eligible_analysis_methods(store: Store, project: dict, accepted: dict) -> l
     return methods
 
 
+def _record_summary(record: dict, standings: dict[str, str]) -> dict[str, Any]:
+    payload = record["payload"]
+    return {
+        "id": record["id"],
+        "kind": record["kind"],
+        "stage": payload.get("stage") or _node_stage(record["kind"]),
+        "label": _node_label(record),
+        "revision": record["revision"],
+        "sha256": record["sha256"],
+        "standing": standings.get(record["id"], "recorded"),
+        "evidence_class": payload.get("evidence_class"),
+        "status": payload.get("status") or payload.get("outcome"),
+    }
+
+
+def workbench_claims(records: list[dict], active: dict, standings: dict[str, str]) -> list[dict[str, Any]]:
+    """Claims of the active manuscript, each with resolved evidence and counter-evidence summaries."""
+    by_id = {record["id"]: record for record in records}
+    claims = []
+    for claim in evidence.normalize_claims(active.get("manuscript")):
+        enriched = dict(claim)
+        for key, target in (("evidence_ids", "evidence_records"), ("counter_evidence_ids", "counter_evidence_records")):
+            enriched[target] = [_record_summary(by_id[rid], standings) if rid in by_id
+                                else {"id": rid, "kind": None, "standing": "unresolved"}
+                                for rid in claim.get(key) or ()]
+        claims.append(enriched)
+    return claims
+
+
+def workbench_reproductions(records: list[dict], accepted: dict) -> list[dict[str, Any]]:
+    """Every recorded reproduction, newest first, marked by whether it covers the accepted analysis."""
+    analysis = accepted.get("analysis")
+    current = {r["id"] for r in evidence.current_reproductions(records, analysis)}
+    items = []
+    for record in records:
+        if record["kind"] != "reproduction_report":
+            continue
+        payload = record["payload"]
+        items.append({
+            "id": record["id"], "revision": record["revision"], "created_at": record["created_at"],
+            "sha256": record["sha256"], "actor": payload["actor"], "reproducer": payload["reproducer"],
+            "analysis_record_id": payload["analysis"]["id"], "outcome": payload["outcome"],
+            "independent_data": payload["independent_data"], "method_sha256": payload["method_sha256"],
+            "dataset_sha256": payload["dataset_sha256"],
+            "method_matches_original": payload["method_matches_original"],
+            "dataset_matches_original": payload["dataset_matches_original"],
+            "metrics": payload["metrics"], "original_metrics": payload.get("original_metrics"),
+            "notes": payload["notes"], "evidence_class": payload["evidence_class"],
+            "current_lineage": record["id"] in current,
+        })
+    return items[::-1]
+
+
 def project_workbench(store: Store, project_id: str) -> dict[str, Any]:
     """Build the complete single-fetch workbench state for one project."""
     project, records = store.read_project(project_id)
     active = workflow.current_artifacts(records)
     accepted = workflow.accepted_inputs(records)
     standings = record_standings(project, records, active, accepted)
-    evidence = evidence_level(active, accepted)
+    level = evidence_level(active, accepted, records)
     accounting = provider_accounting(records)
     stage_index = STAGES.index(project["stage"])
 
@@ -461,7 +514,7 @@ def project_workbench(store: Store, project_id: str) -> dict[str, Any]:
     enriched_records = [{**r, "standing": standings.get(r["id"], "recorded")} for r in records]
     return {
         "project": project,
-        "evidence": evidence,
+        "evidence": level,
         "accounting": accounting,
         "stages": stages,
         "active_by_stage": {stage: rec["id"] for stage, rec in active.items()},
@@ -475,6 +528,8 @@ def project_workbench(store: Store, project_id: str) -> dict[str, Any]:
         "templates": _stage_templates(project, project["stage"]),
         "records": enriched_records,
         "graph": build_provenance_graph(records, standings),
+        "claims": workbench_claims(records, active, standings),
+        "reproductions": workbench_reproductions(records, accepted),
     }
 
 
