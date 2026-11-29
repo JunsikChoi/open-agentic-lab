@@ -1,6 +1,6 @@
 # Roadmap
 
-All runtime features below are planned. The repository currently contains specifications and directory placeholders only. [ASTRA_HANDOFF.md](ASTRA_HANDOFF.md) provides the developer's ordered sprint tasks.
+The table below describes release targets. The [delivery plan](IMPLEMENTATION_PLAN.md) tracks what has shipped in the working tree and what remains before each milestone can graduate. The local workflow is currently pre-alpha.
 
 | Milestone | Deliverables | Acceptance |
 | --- | --- | --- |

@@ -1,0 +1,406 @@
+import json
+import sqlite3
+import unittest
+from functools import partial
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from apps.api.server import LabHandler
+from packages.providers import suggest
+from packages.research_core import workflow
+from packages.research_core.store import Store
+
+
+class WireRequest:
+    """Supply real HTTP bytes to BaseHTTPRequestHandler when sockets are unavailable."""
+
+    def __init__(self, message: bytes | str):
+        self.input = BytesIO(message.encode() if isinstance(message, str) else message)
+        self.output = BytesIO()
+
+    def settimeout(self, timeout):
+        pass
+
+    def makefile(self, mode, *args):
+        return self.input
+
+    def sendall(self, data):
+        self.output.write(data)
+
+
+class DashboardTests(unittest.TestCase):
+    TOKEN = "test-csrf-token-0123456789abcdef"
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.store = Store(Path(directory.name))
+
+    def request(
+        self,
+        path: str,
+        method: str = "GET",
+        *,
+        headers: str = "Host: 127.0.0.1:8765",
+        body: dict | None = None,
+        token: str | None = None,
+    ):
+        extra = headers
+        payload = b""
+        if body is not None:
+            payload = json.dumps(body).encode("utf-8")
+            extra += f"\r\nContent-Type: application/json\r\nContent-Length: {len(payload)}"
+        if token is not None:
+            extra += f"\r\nX-OAL-Token: {token}"
+        raw = f"{method} {path} HTTP/1.1\r\n{extra}\r\n\r\n".encode() + payload
+        wire = WireRequest(raw)
+        LabHandler(
+            wire,
+            ("127.0.0.1", 1000),
+            SimpleNamespace(server_port=8765),
+            store=self.store,
+            csrf_token=self.TOKEN,
+        )
+        head, resp_body = wire.output.getvalue().decode().split("\r\n\r\n", 1)
+        return int(head.split()[1]), head, resp_body
+
+    def post(self, path: str, body: dict, *, token: str | None = TOKEN, headers: str = "Host: 127.0.0.1:8765\r\nOrigin: http://127.0.0.1:8765"):
+        return self.request(path, "POST", headers=headers, body=body, token=token)
+
+    def project(self, title: str, request_id: str = "create"):
+        return self.store.create_project(
+            title=title,
+            domain="hydrology",
+            question="Can the method be repeated?",
+            actor="operator",
+            request_id=request_id,
+        )
+
+    def test_spa_shell_health_and_lab_summary(self):
+        status, headers, html = self.request("/")
+        self.assertEqual(status, 200)
+        self.assertIn('<div id="root"></div>', html)
+        self.assertIn("Cache-Control: no-store", headers)
+        self.assertIn("frame-ancestors 'none'", headers)
+        self.assertEqual(self.request("/api/v1/health", method="HEAD")[2], "")
+
+        lab_status, _, lab_raw = self.request("/api/v1/lab")
+        self.assertEqual(lab_status, 200)
+        lab = json.loads(lab_raw)
+        self.assertEqual(lab["mode"], "local")
+        self.assertEqual(lab["csrf_token"], self.TOKEN)
+        self.assertIn("hydrology", lab["domains"])
+        self.assertFalse(lab["llama_server"]["checked"])
+
+        for route in ("/discover", "/projects", "/reviews", "/inputs", "/runs", "/activity", "/settings"):
+            self.assertEqual(self.request(route)[0], 200)
+
+    def test_origin_and_csrf_protection_on_writes(self):
+        for headers in (
+            "Host: attacker.invalid:8765",
+            "Host: localhost:9999",
+            "",
+            "Host: 127.0.0.1:8765\r\nOrigin: https://untrusted.invalid",
+            "Host: 127.0.0.1:8765\r\nSec-Fetch-Site: cross-site",
+            "Host: 127.0.0.1:8765\r\nHost: attacker.invalid",
+        ):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.request("/api/v1/projects", headers=headers)[0], 403)
+
+        # POST without CSRF token or with wrong token must be rejected.
+        body = {"title": "Bad", "domain": "hydrology", "question": "Q?", "actor": "op"}
+        self.assertEqual(self.post("/api/v1/projects", body, token=None)[0], 403)
+        self.assertEqual(self.post("/api/v1/projects", body, token="wrong-token")[0], 403)
+        self.assertEqual(
+            self.post(
+                "/api/v1/projects",
+                body,
+                headers="Host: 127.0.0.1:8765\r\nOrigin: https://evil.example",
+            )[0],
+            403,
+        )
+        self.assertEqual(self.request("/api/v1/projects", method="DELETE")[0], 405)
+        self.assertEqual(self.store.projects(), [])
+
+    def test_interactive_workbench_full_synthetic_flow_and_provenance(self):
+        status, _, raw = self.post(
+            "/api/v1/projects",
+            {
+                "title": "Interactive Walkthrough",
+                "domain": "energy_data",
+                "question": "Does the fixture reproduce cleanly?",
+                "actor": "investigator",
+                "request_id": "ui-create-1",
+            },
+        )
+        self.assertEqual(status, 201)
+        project = json.loads(raw)
+        pid = project["id"]
+
+        # Check initial workbench projection (L0)
+        wb = json.loads(self.request(f"/api/v1/projects/{pid}/workbench")[2])
+        self.assertEqual(wb["evidence"]["level"], "L0")
+        self.assertFalse(wb["accounting"]["cost_known"])
+        self.assertIn("fixture", wb["templates"])
+
+        # Step through all 7 gates via HTTP API
+        report = {
+            "row_count": 10,
+            "metrics": {"prediction_mae": 0.7, "baseline_mae": 1.7},
+            "manifest": {"units": {"observed": "dimensionless"}},
+            "limitations": ["Synthetic only"],
+        }
+        with patch.object(workflow, "run_fixture", return_value=report):
+            for stage in workflow.ARTIFACT_KINDS:
+                rev = project["revision"]
+                if stage == "hypothesis":
+                    # Invoke bounded mock role suggestion via API
+                    s_status, _, s_raw = self.post(
+                        f"/api/v1/projects/{pid}/suggest",
+                        {"revision": rev, "actor": "investigator", "role": "methodologist"},
+                    )
+                    self.assertEqual(s_status, 200)
+                    project = json.loads(s_raw)
+                    rev = project["revision"]
+                if stage == "analysis":
+                    a_status, _, a_raw = self.post(
+                        f"/api/v1/projects/{pid}/analyze",
+                        {"revision": rev, "actor": "investigator", "method": "fixture"},
+                    )
+                    self.assertEqual(a_status, 200)
+                    project = json.loads(a_raw)
+                else:
+                    sub_status, _, sub_raw = self.post(
+                        f"/api/v1/projects/{pid}/submit",
+                        {"revision": rev, "actor": "investigator", "content": workflow.EXAMPLE_INPUTS[stage]},
+                    )
+                    self.assertEqual(sub_status, 200)
+                    project = json.loads(sub_raw)
+
+                # Confirm review queue sees the pending project
+                queue = json.loads(self.request("/api/v1/reviews")[2])
+                self.assertTrue(any(item["project_id"] == pid for item in queue["gate_reviews"]))
+
+                # Stale revision check returns 409 Conflict
+                stale_status, _, _ = self.post(
+                    f"/api/v1/projects/{pid}/decide",
+                    {
+                        "revision": rev,
+                        "actor": "investigator",
+                        "decision": "accepted",
+                        "reason": "Stale attempt",
+                    },
+                )
+                self.assertEqual(stale_status, 409)
+
+                d_status, _, d_raw = self.post(
+                    f"/api/v1/projects/{pid}/decide",
+                    {
+                        "revision": project["revision"],
+                        "actor": "investigator",
+                        "decision": "accepted",
+                        "reason": f"Reviewed {stage}",
+                        "outcome": "supportive" if stage == "validation" else "not_evaluated",
+                    },
+                )
+                self.assertEqual(d_status, 200)
+                project = json.loads(d_raw)
+
+        # Workbench should report synthetic demo, USD 0 known cost, export eligible, and populated DAG
+        wb_ready = json.loads(self.request(f"/api/v1/projects/{pid}/workbench")[2])
+        self.assertTrue(wb_ready["evidence"]["synthetic"])
+        self.assertEqual(wb_ready["evidence"]["level"], "DEMO")
+        self.assertTrue(wb_ready["accounting"]["cost_known"])
+        self.assertEqual(wb_ready["accounting"]["total_cost_usd"], 0)
+        self.assertTrue(wb_ready["export"]["can_approve"])
+        self.assertGreater(len(wb_ready["graph"]["nodes"]), 10)
+        self.assertGreater(len(wb_ready["graph"]["edges"]), 10)
+
+        # Approve & write local export bundle
+        app_status, _, app_raw = self.post(
+            f"/api/v1/projects/{pid}/approve-export",
+            {
+                "revision": project["revision"],
+                "actor": "investigator",
+                "reason": "Verified local synthetic walkthrough",
+                "rights_checked": True,
+            },
+        )
+        self.assertEqual(app_status, 200)
+        project = json.loads(app_raw)
+
+        exp_status, _, exp_raw = self.post(
+            f"/api/v1/projects/{pid}/export",
+            {"revision": project["revision"]},
+        )
+        self.assertEqual(exp_status, 200)
+        exported = json.loads(exp_raw)
+        self.assertEqual(exported["scope"], "local_export_only")
+        self.assertTrue(Path(exported["path"]).is_file())
+
+        # Reopen hypothesis stage and verify historical records stay preserved
+        rev_status, _, rev_raw = self.post(
+            f"/api/v1/projects/{pid}/revise",
+            {
+                "revision": project["revision"],
+                "actor": "investigator",
+                "stage": "hypothesis",
+                "reason": "Check alternative baseline",
+            },
+        )
+        self.assertEqual(rev_status, 200)
+        self.assertEqual(json.loads(rev_raw)["stage"], "hypothesis")
+
+        # Audit feed contains events
+        feed = json.loads(self.request("/api/v1/activity?limit=50")[2])
+        self.assertGreaterEqual(len(feed["items"]), 10)
+
+    def test_discovery_enriched_triage_and_accept_via_api(self):
+        res = json.loads(self.request("/api/v1/discovery?enriched=1&q=%EC%9C%A0%EC%97%AD")[2])
+        self.assertGreaterEqual(len(res["items"]), 1)
+        cand = res["items"][0]
+        self.assertEqual(cand["id"], "korean-streamflow")
+        self.assertEqual(cand["triage_status"], "unreviewed")
+
+        # Defer first
+        t_status, _, _ = self.post(
+            f"/api/v1/discovery/{cand['id']}/triage",
+            {
+                "decision": "deferred",
+                "actor": "investigator",
+                "reason": "Need to verify gauge coverage first",
+                "sha256": cand["sha256"],
+                "triage_revision": 0,
+            },
+        )
+        self.assertEqual(t_status, 200)
+
+        # Accept at triage_revision=1
+        a_status, _, a_raw = self.post(
+            f"/api/v1/discovery/{cand['id']}/accept",
+            {
+                "actor": "investigator",
+                "reason": "Ready for local pilot study",
+                "sha256": cand["sha256"],
+                "triage_revision": 1,
+                "checks": {
+                    "source": "Verified Zenodo 21930882",
+                    "novelty": "Scoped as local baseline check",
+                    "data_rights": "CC BY 4.0 checked",
+                    "validation": "Paired MAE on held-out window",
+                },
+            },
+        )
+        self.assertEqual(a_status, 201)
+        created = json.loads(a_raw)
+        self.assertEqual(created["domain"], "hydrology")
+
+        after = json.loads(self.request("/api/v1/discovery?enriched=1&domain=hydrology")[2])["items"][0]
+        self.assertEqual(after["triage_status"], "accepted")
+        self.assertEqual(after["triage_revision"], 2)
+        self.assertIn(created["id"], after["linked_project_ids"])
+
+    def test_reservations_stale_receipts_and_unknown_fees(self):
+        pid = self.project("Call accounting")["id"]
+        suggest(self.store, pid, 1, "mock-skip", "operator", "methodologist") if False else None
+
+        def append(revision, kind, payload):
+            self.store.mutate(
+                pid,
+                revision,
+                f"write-{revision}",
+                "record",
+                payload,
+                lambda *_: ({}, [{"kind": kind, "payload": payload}]),
+            )
+
+        append(
+            1,
+            "provider_run",
+            {"role": "writer", "status": "succeeded", "request_id": "paid", "actual_cost_usd": 0, "inputs": []},
+        )
+        wb1 = json.loads(self.request(f"/api/v1/projects/{pid}/workbench")[2])
+        self.assertTrue(wb1["accounting"]["cost_known"])
+        self.assertEqual(wb1["accounting"]["total_cost_usd"], 0)
+
+        append(
+            2,
+            "provider_reservation",
+            {"role": "writer", "status": "reserved", "request_id": "pending", "provider": "llama.cpp", "inputs": []},
+        )
+        wb2 = json.loads(self.request(f"/api/v1/projects/{pid}/workbench")[2])
+        self.assertFalse(wb2["accounting"]["cost_known"])
+        self.assertIsNone(wb2["accounting"]["total_cost_usd"])
+        self.assertEqual(wb2["accounting"]["outstanding_reservations"], 1)
+
+        reservation_id = self.store.records(pid)[-1]["id"]
+        workflow.revise(self.store, pid, 3, "revise-during-call", "operator", "literature", "Update study")
+        self.store.finish_provider_run(
+            pid,
+            reservation_id,
+            {
+                "status": "succeeded",
+                "output": {"suggestion": "Obsolete advice"},
+                "input_tokens": 15,
+                "output_tokens": 8,
+                "finished_at": "2026-11-28T01:00:00+00:00",
+                "duration_ms": 45,
+                "error_code": None,
+                "system_fingerprint": None,
+            },
+        )
+        wb3 = json.loads(self.request(f"/api/v1/projects/{pid}/workbench")[2])
+        self.assertEqual(wb3["records"][-1]["standing"], "stale_discarded")
+        self.assertIsNone(wb3["records"][-1]["payload"]["output"])
+
+    def test_api_pagination_and_errors(self):
+        a = self.project("A")
+        b = self.project("B", "another")
+        first = json.loads(self.request("/api/v1/projects?limit=1")[2])
+        other = json.loads(self.request("/api/v1/projects?limit=1&cursor=" + first["nextCursor"])[2])
+        self.assertIsNone(other["nextCursor"])
+        self.assertEqual({a["id"], b["id"]}, {first["items"][0]["id"], other["items"][0]["id"]})
+
+        for path in (
+            "/api/v1/projects?limit=1000",
+            "/api/v1/projects?cursor=unknown",
+            "/api/v1/discovery?domain=unsupported",
+            "/api/v1/workspace?unknown=1",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path)[0], 400)
+
+        self.assertEqual(self.request("/api/v1/projects/missing")[0], 404)
+        self.assertEqual(self.request("/../../.env")[0], 404)
+
+        with patch.object(self.store, "projects", side_effect=sqlite3.OperationalError("private path sentinel")):
+            status, _, body = self.request("/api/v1/projects")
+            self.assertEqual(status, 503)
+            self.assertIn("request_id", body)
+            self.assertNotIn("sentinel", body)
+
+    def test_loopback_http(self):
+        try:
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                partial(LabHandler, store=self.store, csrf_token=self.TOKEN),
+            )
+        except PermissionError:
+            self.skipTest("sandbox prohibits creating a loopback TCP socket")
+        self.addCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(server.shutdown)
+        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/api/v1/health")
+        response = conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.load(response)["mode"], "local")

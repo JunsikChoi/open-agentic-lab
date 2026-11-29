@@ -4,7 +4,7 @@
 
 Build a reproducible, evidence-first lab for independent researchers working on benign empirical questions. The open-source framework is shared; each lab's data, credentials, unfinished research, and decisions belong to that operator.
 
-**Current state: planning and scaffold only.** Do not describe the project as a functional research engine. Start implementation in the following order: architecture decisions, project/evidence persistence, stage transitions, deterministic scientific fixtures, then a local dashboard. Do not build all provider integrations or publication connectors in the first sprint.
+**Current state: local pre-alpha.** The CLI, SQLite journal, gated workflow, isolated synthetic fixture and CAMELS-KR development pilot, read-only dashboard, mock and optional local model roles, bounded metadata lookup and static candidate catalogue have acceptance tests. Read `docs/IMPLEMENTATION_PLAN.md` and accepted decisions in `docs/decisions/` before extending them. Distinguish the software walkthrough from empirical research, live model quality evaluation and external review.
 
 Read `README.md`, `docs/ARCHITECTURE.md`, `docs/RESEARCH_PROTOCOL.md`, `docs/DISCOVERY_ENGINE.md`, `docs/DASHBOARD.md`, `docs/AGENT_ROLES.md`, `docs/PUBLICATION.md`, `docs/COMMUNITY_PORTAL.md`, and `docs/ASTRA_HANDOFF.md` before implementing. Where design documents conflict, raise an architecture decision and resolve it before changing interfaces.
 

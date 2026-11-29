@@ -1,5 +1,26 @@
-# Public catalogue (planned)
+# Public catalogue release process
 
-This directory is reserved for versioned, human-reviewed public problem briefs and result metadata. Its initial design is in [COMMUNITY_PORTAL.md](../docs/COMMUNITY_PORTAL.md). The [example opportunities](../examples/opportunities.json) are candidate seeds, not certified open questions or real published results.
+The first edition includes the five already-public, project-authored question
+briefs in [examples/opportunities.json](../examples/opportunities.json).
+These briefs describe candidates and link to third-party sources. Rights to
+reuse each source or dataset must be checked separately for an actual study.
 
-Do not commit private lab databases, credentials, unpublished work, raw agent transcripts, or data that has not been cleared for public redistribution. The eventual catalogue links to opt-in, rights-cleared research packages after manual review. It is not a peer-reviewed journal.
+For a revision, submit the public metadata through a manual pull request. Review
+the question's scope, source, exact version, links, original wording, rights
+and privacy before changing the release registry in
+[the catalogue loader](../packages/discovery/catalogue.py). Use a new positive
+revision for any changed candidate. Pin its SHA-256 digest over the UTF-8 bytes
+of the original seed object serialized with
+`json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":"))`.
+The download adds `revision`, `sha256` and `catalogued_on` to that object.
+The digest describes the original seed fields. Old source revisions remain in
+Git and accepted private projects retain the original brief they reviewed.
+
+The public builder rejects extra fields, unlisted candidates and changed
+content until the explicit registry agrees. Human editorial review determines
+what belongs in the registry. Private databases, approval notes and transcripts
+are outside this release process.
+
+Build and verify through the [portal instructions](../apps/portal/README.md).
+The reviewed-results index starts empty. A rights-cleared result manifest,
+moderation procedure and verified publication links are planned for P1/P2.

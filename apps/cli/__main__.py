@@ -1,0 +1,248 @@
+"""Operator console. All writes require an explicit local command."""
+import argparse
+import json
+import os
+import sqlite3
+import stat
+import sys
+from hashlib import sha256
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from packages.discovery import accept, candidates, triage, triage_history
+from packages.discovery.metadata import MetadataLookup
+from packages.providers import ROLES, suggest
+from packages.research_core import camels_pilot, workflow
+from packages.research_core.config import default_data_dir
+from packages.research_core.store import DOMAINS, Store
+from workers.camels_kr import PilotError
+
+
+def parser() -> argparse.ArgumentParser:
+    app = argparse.ArgumentParser(prog="python -m apps.cli", description=__doc__)
+    app.add_argument("--data-dir", type=Path, default=default_data_dir(),
+                     help="private directory outside this checkout (default: OAL_DATA_DIR or user data directory)")
+    commands = app.add_subparsers(dest="command", required=True)
+    commands.add_parser("init", help="initialize or reopen the private lab")
+    commands.add_parser("list", help="show stored project summaries")
+    catalog = commands.add_parser("candidates", help="browse the bundled public catalogue")
+    catalog.add_argument("--query", default="")
+    catalog.add_argument("--domain", choices=DOMAINS)
+    history = commands.add_parser("triage-history", help="inspect private human decisions for a candidate")
+    history.add_argument("candidate_id")
+    triage = commands.add_parser("triage", help="defer or decline a candidate at a reviewed revision")
+    triage.add_argument("candidate_id")
+    triage.add_argument("decision", choices=("deferred", "declined"))
+    triage.add_argument("--triage-revision", type=int, required=True, help="latest local decision revision (0 for first review)")
+    triage.add_argument("--actor", required=True)
+    triage.add_argument("--reason", required=True)
+    triage.add_argument("--sha256", required=True)
+    triage.add_argument("--request-id", required=True)
+    metadata = commands.add_parser("metadata", help="inspect private Crossref cache; --refresh makes one bounded network lookup")
+    metadata.add_argument("domain", choices=DOMAINS)
+    selector = metadata.add_mutually_exclusive_group()
+    selector.add_argument("--refresh", action="store_true", help="send the fixed public domain query to Crossref")
+    selector.add_argument("--snapshot", type=int, help="read a previously saved lookup revision")
+    verify = commands.add_parser("verify-export", help="verify a synthetic export and independently repeat the fixture locally")
+    verify.add_argument("--input", type=Path, required=True)
+    example = commands.add_parser("fixture-template", help="print an illustrative stage input as JSON")
+    example.add_argument("stage", choices=workflow.EXAMPLE_INPUTS)
+    plan = commands.add_parser("camels-plan", help="print a proposed development pilot document for review")
+    plan.add_argument("stage", choices=("literature", "hypothesis"))
+    prepare = commands.add_parser("camels-prepare", help="verify and store the pinned development gauge; report coverage")
+    prepare.add_argument("--input", type=Path, required=True, help="original CAMELS-KR v1.1 gauge 1001620 CSV")
+    for name, help_text in [
+        ("show", "inspect project and immutable history"),
+        ("create", "open a human-scoped project"),
+        ("accept", "open a project from a personally reviewed candidate snapshot"),
+        ("submit", "submit a structured document for the active stage"),
+        ("decide", "record a human gate decision for the active stage"),
+        ("revise", "reopen an earlier stage with a recorded reason"),
+        ("fixture", "execute the fixed synthetic numeric comparison"),
+        ("camels-run", "execute the approved CAMELS-KR development comparison"),
+        ("suggest", "request one bounded offline role suggestion"),
+        ("approve-export", "authorize the current illustrative draft for local export"),
+        ("export", "write the approved local JSON bundle to private exports"),
+    ]:
+        command = commands.add_parser(name, help=help_text)
+        if name not in {"create", "accept"}:
+            command.add_argument("project_id")
+        if name not in {"show", "create", "accept"}:
+            command.add_argument("--revision", type=int, required=True, help="exact reviewed revision")
+        if name not in {"show", "export"}:
+            command.add_argument("--actor", required=True, help="local operator name")
+            command.add_argument("--request-id", required=True, help="unique per operation; reuse only for an exact retry")
+        if name == "create":
+            command.add_argument("--title", required=True)
+            command.add_argument("--domain", choices=DOMAINS, required=True)
+            command.add_argument("--question", required=True)
+        elif name == "accept":
+            command.add_argument("candidate_id")
+            command.add_argument("--sha256", required=True)
+            command.add_argument("--triage-revision", type=int, default=0, help="latest local triage revision")
+            command.add_argument("--checks", type=Path, required=True, help="JSON object with source, novelty, data_rights, validation notes")
+            command.add_argument("--reason", required=True)
+        elif name == "submit":
+            command.add_argument("--input", type=Path, required=True, help="UTF-8 JSON object")
+        elif name == "decide":
+            command.add_argument("decision", choices=("accepted", "changes_requested", "paused", "rejected"))
+            command.add_argument("--reason", required=True)
+            command.add_argument("--outcome", default="not_evaluated",
+                                 choices=("not_evaluated", "null", "inconclusive", "supportive", "contradictory"))
+        elif name == "revise":
+            command.add_argument("stage", choices=("literature", "hypothesis", "data", "analysis",
+                                                   "validation", "manuscript", "review"))
+            command.add_argument("--reason", required=True)
+            command.add_argument("--question")
+        elif name == "suggest":
+            command.add_argument("role", choices=ROLES)
+            command.add_argument("--retry-of")
+            command.add_argument("--local-model", metavar="ALIAS", help="use this model on the operator’s direct loopback llama-server; default is mock")
+        elif name == "approve-export":
+            command.add_argument("--reason", required=True)
+            command.add_argument("--rights-checked", action="store_true", required=True)
+    return app
+
+
+def read_object(path: Path, max_bytes: int = 128 * 1024) -> dict:
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("input must be a regular JSON file")
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"input exceeds the {max_bytes}-byte limit")
+
+    def unique_fields(items):
+        fields = dict(items)
+        if len(fields) != len(items):
+            raise ValueError("duplicate JSON field")
+        return fields
+
+    result = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    if not isinstance(result, dict):
+        raise ValueError("input must contain a JSON object")
+    return result
+
+
+def save_bundle(directory: Path, bundle: dict) -> dict:
+    data = (json.dumps(bundle, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+    digest = sha256(data).hexdigest()
+    parent = directory / "exports"
+    parent.mkdir(mode=0o700, exist_ok=True)
+    if parent.is_symlink() or not parent.is_dir():
+        raise ValueError("exports must be a local private directory")
+    dest = parent / f"{digest}.json"
+    with NamedTemporaryFile(dir=parent) as temp:
+        temp.write(data)
+        temp.flush()
+        os.fsync(temp.fileno())
+        try:
+            os.link(temp.name, dest)
+        except FileExistsError:
+            if dest.is_symlink() or not dest.is_file() or dest.stat().st_size != len(data) or dest.read_bytes() != data:
+                raise ValueError("existing export differs from the approved bundle") from None
+    folder = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+    return {"path": str(dest), "sha256": digest, "bytes": len(data), "scope": "local_export_only"}
+
+
+def execute(args):
+    command = args.command
+    if command == "candidates":
+        return candidates(args.query, args.domain)
+    if command == "fixture-template":
+        return workflow.EXAMPLE_INPUTS[args.stage]
+    if command == "camels-plan":
+        return camels_pilot.literature() if args.stage == "literature" else camels_pilot.hypothesis()
+
+    if command == "verify-export":
+        return workflow.verify_bundle(read_object(args.input, max_bytes=2 * 1024 * 1024))
+
+    store = Store(args.data_dir)
+    if command == "camels-prepare":
+        return camels_pilot.prepare(store.directory, args.input)
+    if command == "triage-history":
+        return triage_history(store, args.candidate_id)
+    if command == "triage":
+        return triage(store, args.candidate_id, args.actor, args.reason, args.request_id, decision=args.decision,
+                      expected_sha256=args.sha256, expected_triage_revision=args.triage_revision)
+    if command == "metadata":
+        lookup = MetadataLookup(store)
+        if args.refresh:
+            return lookup.refresh(args.domain)
+        if args.snapshot is not None:
+            return lookup.snapshot(args.domain, args.snapshot)
+        return lookup.cached(args.domain)
+    if command == "init":
+        return {"directory": str(store.directory), "mode": "local"}
+    if command == "list":
+        return store.projects()
+    if command == "create":
+        return store.create_project(title=args.title, domain=args.domain, question=args.question,
+                                    actor=args.actor, request_id=args.request_id)
+    if command == "accept":
+        return accept(store, args.candidate_id, args.actor, args.reason, args.request_id,
+                      expected_sha256=args.sha256, checks=read_object(args.checks),
+                      expected_triage_revision=args.triage_revision)
+    if command == "show":
+        project, records = store.read_project(args.project_id)
+        return {"project": project, "records": records}
+    if command == "export":
+        return save_bundle(store.directory, workflow.export_bundle(store, args.project_id, args.revision))
+
+    operation = (store, args.project_id, args.revision, args.request_id, args.actor)
+    if command == "submit":
+        return workflow.submit(*operation, read_object(args.input))
+    if command == "decide":
+        return workflow.decide(*operation, args.decision, args.reason, args.outcome)
+    if command == "revise":
+        return workflow.revise(*operation, args.stage, args.reason, question=args.question)
+    if command == "fixture":
+        return workflow.fixture(*operation)
+    if command == "camels-run":
+        return workflow.camels_development(*operation)
+    if command == "suggest":
+        options = {"retry_of": args.retry_of}
+        if args.local_model is not None:
+            options["local_model"] = args.local_model
+        project = suggest(*operation, args.role, **options)
+        runs = (r for r in reversed(store.records(args.project_id))
+                if r["kind"] in ("provider_run", "provider_reservation")
+                and r["payload"].get("request_id") == args.request_id)
+        run = next(runs, None)
+        return {**project, "invocation": {
+            "id": run["id"] if run else None,
+            "status": run["payload"]["status"] if run else "unknown",
+            "observed_revision": run["revision"] if run else None,
+        }}
+    if command == "approve-export":
+        return workflow.approve_export(*operation, args.reason, rights_checked=args.rights_checked)
+    raise AssertionError(command)
+
+
+def main(argv=None) -> int:
+    app = parser()
+    try:
+        args = app.parse_args(argv)
+        result = execute(args)
+        print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+        if args.command in ("fixture", "camels-run") and result["status"] == "changes_requested":
+            print("The computation failed. Its run record is saved; inspect it with show.", file=sys.stderr)
+            return 1
+        if args.command == "suggest" and result["invocation"]["status"] != "succeeded":
+            print("The model invocation has no current successful result. Inspect the invocation record.", file=sys.stderr)
+            return 1
+        if args.command == "metadata" and args.refresh and result["last_error"]:
+            print("The lookup failed. See the saved status and any previous snapshot above.", file=sys.stderr)
+            return 1
+        return 0
+    except (ValueError, OSError, sqlite3.Error, PilotError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

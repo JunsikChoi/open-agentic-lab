@@ -6,8 +6,8 @@ We welcome improvements that make reproducible, responsible empirical research m
 
 1. Clone or fork the source and create a feature branch.
 2. Use Python 3.11 or later. Keep the default workflow usable without network calls, model keys, or third-party dependencies.
-3. Read `AGENTS.md`, the design documents and `docs/ASTRA_HANDOFF.md`. The runtime has not yet been implemented.
-4. For the current scaffold, validate updated JSON and documentation links. Add and document reproducible offline test commands alongside any implementation.
+3. Read `AGENTS.md`, the design documents and `docs/ASTRA_HANDOFF.md`. Review accepted decisions under `docs/decisions/` before changing interfaces.
+4. Run `make check` on Linux. For linting with Ruff installed, run `make lint`. Add tests for broken gates, retry behavior and changes to provenance or public boundaries.
 5. Create a pull request describing what changed, why, tests performed and any scientific limitations or new trust boundaries.
 
 Do not commit local database files, raw private data, uploaded unpublished research, credentials, personal information, generated secrets, or machine-specific configuration. Test with synthetic fixtures or data explicitly cleared for redistribution. Link to external sources instead of republishing them without permission.

@@ -1,6 +1,70 @@
 # Dashboard product specification
 
-**Status:** architecture proposal, not an implemented UI or API.
+## Implemented local control room
+
+Run `python3 -m apps.api --port 8766` using the same `OAL_DATA_DIR` or `--data-dir` as the CLI. The server binds to `127.0.0.1` and serves the compiled React + TypeScript + Tailwind CSS dashboard (`apps/dashboard/web/` → `apps/dashboard/static/`) alongside the versioned JSON API under `/api/v1/*` with zero extra Python runtime dependencies. See [ADR 0004](decisions/0004-interactive-dashboard.md).
+
+All local mutations require loopback host verification, strict same-origin headers, a per-process random `X-OAL-Token` header fetched via `GET /api/v1/lab`, optimistic concurrency (`revision`), and idempotent `request_id` keys. Every write delegates to the same immutable SQLite journal and review invariants used by the CLI.
+
+| Route | Implemented behavior |
+| --- | --- |
+| `/` | Workspace overview: truthful KPI strip, prioritized next-action queue, observational input readiness with coverage bars, G1–G7 portfolio table and recent runs |
+| `/discover` | 2-pane bilingual Discovery Explorer with keyword/domain filters, 5-dimension feasibility chart, private triage history, Accept/Defer/Decline modals and Crossref bounded metadata cache viewer/refresh |
+| `/projects` | Research registry filterable by stage/search, plus New Study creation modal |
+| `/projects/{id}` | Interactive Project Workbench: visual G1–G7 pipeline stepper, schema-guided stage submission forms (with synthetic fixture and CAMELS-KR pilot templates), human gate review panel, isolated analysis runner + metric comparison charts, bounded agent assistance panel (`mock` or explicit local `llama.cpp`), interactive SVG Provenance DAG + accessible table, immutable record inspector drawer, manuscript view and local bundle export |
+| `/reviews` | Cross-project human review and approval queue |
+| `/inputs` | Pinned SHA-256 source verification, observation coverage charts, reserved holdout indicators, linked studies and project dataset manifests |
+| `/runs` | Cross-project analysis and agent run telemetry, status/cost tracking and role quotas |
+| `/activity` | Append-only cross-project immutable audit log |
+| `/settings` | Local operator identity, private storage details, permitted domains and explicit manual `llama.cpp` health probe |
+| `GET /api/v1/health`, `GET /api/v1/lab`, `GET /api/v1/workspace`, `GET /api/v1/reviews`, `GET /api/v1/activity` | Health, operational metadata + CSRF session token, portfolio snapshot, review queue and audit stream |
+| `GET /api/v1/projects`, `GET /api/v1/projects/{id}`, `GET /api/v1/projects/{id}/workbench`, `GET /api/v1/projects/{id}/records[/{record_id}]` | Paginated projects, complete workbench + provenance DAG projection and scoped immutable records |
+| `GET /api/v1/discovery`, `GET /api/v1/metadata/{domain}` | Versioned bundled candidates (`?enriched=1` includes bilingual copy and triage history) and offline Crossref cache |
+| `POST /api/v1/projects`, `POST /api/v1/discovery/{id}/{triage,accept}`, `POST /api/v1/projects/{id}/{submit,decide,revise,analyze,suggest,approve-export,export}`, `POST /api/v1/metadata/{domain}/refresh` | Loopback-only, CSRF-guarded, revision-checked local operator mutations |
+
+List API responses contain `items` and `nextCursor`. Pass the returned ID as `cursor` with the same filters, and use `limit=1..100` (default 25). An empty or last page has a null next cursor. Project order is by ID, records follow immutable insertion order and discovery follows feasibility rank and ID. Each request reads a fresh snapshot; different pages can observe intervening writes. The local adapter materializes the relevant list before slicing. Move pagination into SQL for larger studies. Project history pages show 25 entries at a time.
+
+The project detail derives L0 from a proposed study and L1 from current human acceptance of its literature and protocol. A current illustrative protocol or synthetic artifact instead displays **Illustrative · synthetic workflow**. For the CAMELS-KR pilot, human acceptance of the current development computation at G4 displays L2 with independent evaluation pending. Run details show paired development days, measured units and both MAEs. Reopening a stage recomputes this label from the surviving approvals.
+
+A project with missing fees or an outstanding provider reservation displays **Unknown**. The runs filter distinguishes a reserved attempt from a terminal receipt. A stale response is labeled discarded. Token usage and elapsed time come from the receipt when available. A recorded offline mock fee is USD 0. A fixture run shows synthetic metrics and a model suggestion records the selected role and model. A project can retain historical, unsuccessful and superseded records. Its stage, outcome and local export decision are distinct fields. Browser actions read only. Use the CLI for writes and local approvals. Multi-user hosting, cross-project review queues, experiment comparison charts and live billing remain planned.
+
+Run `python3 -m unittest -v tests.test_dashboard` for HTTP, storage and HTML contract tests. The TCP integration case requires a local loopback socket. On a workstation with the optional Playwright Python package and its Chromium browser installed, run `python3 -m tests.browser_smoke`. It opens a disposable lab, follows keyboard navigation, filters the catalogue and checks horizontal fit at 360, 768, 1024 and 1440 pixels.
+
+## Operating several studies
+
+The home screen belongs to the investigator. The unit of progress is a project, identified by its journal ID. A row can represent any supported research topic. Candidate selection, declared data, verified local bytes, a method run, an AI suggestion and a human decision have distinct records. Each next action links to the corresponding candidate, project or input. Multiple studies can use one source. The source registry currently verifies the CAMELS-KR development member. New domains need review and new readers or executors need separately tested contracts. Any project's submitted dataset manifest is visible even without a source adapter.
+
+| Investigator question | How to inspect or act |
+| --- | --- |
+| Which question should I pursue? | Use Discovery, inspect sources and evaluation design, then use the presented CLI instructions to record personal triage. A custom question can start in Projects. |
+| What can proceed and who needs to decide? | The home queue derives actions from the current stage, status, method availability and triage. Each project shows its G1–G7 path and the current stage. |
+| What did an agent actually do? | Open Runs, then the receipt. Roles can assist on the hypothesis, data, manuscript and review stages. A reservation awaiting a receipt has unknown outcome. A mock receipt is identified by its provider. The analysis runner is tracked separately. |
+| What supports the finding? | Inspect linked inputs, manifest, method, run, metric units and validation record. The uncoupled observation file can be ready before a project is registered. |
+| Is the result public? | Review and local export authorization each have their own journal events. Only the synthetic workflow currently supports bundle export. Public listing, external review and submission are separate manual processes. |
+
+Both sites open in Korean. Private HTML routes accept `?lang=en` or `?lang=ko`. Navigation, filters and history pagination carry the selected language. The journal's free text, citations, identifiers and downloaded records keep their original content. Existing JSON API contracts retain their machine identifiers. The public portal is built from the released candidate catalogue only.
+
+The design target is an independent investigator supervising many studies while agents perform the bulk of research work. The home puts decisions and their subject side by side with actual activity. Its stage counts link to every study at that stage, across all supported domains. An operator can follow a project to its frozen protocol or return from an attempt to the project that requested it. No percentage of autonomous work is estimated from the number of completed stages.
+
+| Research task | Available now | Planned operator experience |
+| --- | --- | --- |
+| Select a question | Compare candidate sources and proposed evaluation, record triage using the CLI, or register a custom question | Review agent-proposed shortlists with the supporting sources |
+| Develop a hypothesis and test | Request one of the supported role suggestions, review a versioned protocol and dataset, and invoke an eligible isolated method from the CLI | Delegate a bounded sequence of eligible tasks, inspect the active assignment and intervene on failure or at a human gate |
+| Interpret and release | Trace validation, manuscript and review records to their evidence and human decisions. Approved synthetic bundles support local export | Review claims, independent reproduction and rights together before authorizing a specific public release |
+
+File status and SQLite state are read independently. A preparation adapter verifies the current local bytes and may reuse a successful inventory for identical bytes. The reserved evaluation file is never an input to this overview. Historical analysis counts follow the data artifact referenced by each run, even after a study is revised. An unresolved reference gives an unknown count. The read projection uses the current schema and requires no data migration. Reading a page does not invoke a model, score a method, approve research or publish a result.
+
+Run `python3 -m unittest tests.test_workspace tests.test_dashboard tests.test_dashboard_languages tests.test_portal_languages` and `python3 -m tests.browser_smoke` for the bilingual portfolio and keyboard navigation checks.
+
+### Interface references
+
+- MLflow groups runs by experiment and links each run to the evidence it logged. The workspace gives each attempt a study, status and direct link to the original receipt. [MLflow Tracking](https://mlflow.org/docs/latest/tracking/)
+- Galaxy keeps analysis history and lets the investigator return to individual datasets. The project view follows that pattern with dated records and links to the exact version of the inputs used. [Galaxy history guide](https://training.galaxyproject.org/training-material/topics/galaxy-interface/tutorials/history/tutorial.html)
+- Zenodo provides separate destinations for browsing curated communities and checking one's own work or requests. Here, visitors browse released questions on the portal, while the local researcher sees next decisions and private project history in the workspace. [Navigating Zenodo](https://help.zenodo.org/docs/get-started/navigating-zenodo/)
+
+## Longer-term specification
+
+The sections below describe the broader planned control room. The table above lists the available routes.
 
 Open Agentic Lab's dashboard is an operator's research notebook and observatory. Its purpose is to make a lab's work understandable, reproducible, and reviewable, not to present generated text as scientific findings. It should work equally well for one self-hosting researcher or a small team using the same lab instance.
 
@@ -63,7 +127,7 @@ The explorer surfaces reviewable suggestions supported by actual paper metadata 
 - Top filter bar: enabled domain, keyword against the loaded collection, date range, data accessibility, validation feasibility, and triage state. The search box filters candidate records; it does not give arbitrary external tools to an agent.
 - Two-pane desktop view: ranked list on the left, selected candidate detail on the right. A mobile candidate opens as its own accessible view.
 - Candidate card: title, domain, research question, original paper/source link, data source and its availability status, feasible validation method, a short risks/limitations note, date, and triage status.
-- Candidate detail: five-dimensional score breakdown (data accessibility, measurable validation, novelty support, expected effort, scientific utility); each dimension shows its rubric and evidence, not an unqualified AI judgment.
+- Candidate detail: five-dimensional score breakdown (data access, validation, research gap, scope, resource fit); each dimension shows its rubric and evidence, not an unqualified AI judgment.
 - Actions: `Save for review`, `Reject with reason`, `Create project`, and `Refresh sources`. Creating a project records the reviewed question and selected source versions. Refresh fetches only permitted public metadata within a configured request/time budget.
 - Show discovery mode and freshness at all times: curated catalog, metadata search, or stale/offline. A source fetch failure leaves the last successful snapshot visible and labeled stale.
 

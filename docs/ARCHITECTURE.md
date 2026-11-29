@@ -1,6 +1,10 @@
 # Architecture proposal
 
-**Status: design only.** Component contracts and stack choices below are a starting point for implementation; none is a claim of current functionality.
+**Current implementation.** A single operator uses the CLI for writes and a loopback dashboard for reads. Both use the same journal and review services. SQLite stores small immutable records, including input and output documents, with canonical JSON payload digests. Each successful project mutation commits a snapshot, journal entries and an idempotency receipt as one transaction. See [ADR 0001](decisions/0001-local-foundation.md), the [runtime guide](LOCAL_WORKFLOW.md) and the [delivery plan](IMPLEMENTATION_PLAN.md).
+
+The CAMELS-KR pilot keeps the source bytes in a private content-addressed file beside the journal. The G2 protocol binds the executable method and G3 binds the development observations. [Pilot contract](CAMELS_KR_PILOT.md)
+
+The diagram and service table describe the target architecture. Remote storage, general workers, paid provider integrations, shared access and web mutations are future extensions. The optional [bibliographic lookup](decisions/0002-bounded-metadata.md) and [local inference adapter](decisions/0003-local-models.md) have separate network and data-disclosure boundaries.
 
 ## System boundaries
 

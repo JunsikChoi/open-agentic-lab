@@ -1,6 +1,6 @@
 # Implementation handoff
 
-This document is the starting brief for the developer or coding agent who will implement Open Agentic Lab. The repository at this point is a design scaffold, not a working lab or a scientific publication.
+This is the original product handoff. Start new implementation work from the [delivery plan](IMPLEMENTATION_PLAN.md) and [accepted local architecture](decisions/0001-local-foundation.md). Consult the [local workflow](LOCAL_WORKFLOW.md) for runnable commands. The sprint targets below include capabilities still in development.
 
 ## Product goal
 

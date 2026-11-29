@@ -1,10 +1,48 @@
 # Research Opportunity Discovery — design proposal
 
-**Status:** planned, not an implemented search service. The accompanying
-[`examples/opportunities.json`](../examples/opportunities.json) is a hand-curated,
-illustrative research backlog checked against public references on 2026-11-28.
-Its entries are candidate research questions, not certified open problems or
-claims of novelty.
+**Offline candidate triage and optional bounded metadata lookup are available.** The installed catalogue loads five candidate briefs from
+[`examples/opportunities.json`](../examples/opportunities.json), validated against an
+explicit list of released content hashes. The seed metadata was catalogued on
+2026-11-28. The date records the original snapshot and does not indicate current
+access to a source or a fresh verification of novelty.
+
+## Available operations
+
+`packages.discovery.candidates(query="", domain=None)` filters the bundled
+questions by text and enabled domain. It sorts by descending rubric score and
+then stable candidate ID. Each returned brief includes a positive `revision`,
+`sha256` of the seed object, and `catalogued_on`. Filtering performs no writes
+or network calls. The loader rejects malformed or unexpected metadata, duplicate
+IDs, missing release entries, scope violations and changes to pinned content.
+
+A local operator can accept an exact brief by supplying its digest, actor name,
+rationale and four written checks through `packages.discovery.accept`. Record
+where the source supports the question, the scope and date of a prior-art
+search, dataset rights and limits for the intended use, and the baseline and
+held-out evaluation design. The store creates the project and its immutable
+origin snapshot in one transaction. Repeating the same request ID and arguments
+returns the original project revision. Acceptance opens the literature stage.
+The checks are operator attestations and scientific verification continues in
+the study workflow.
+
+A reviewer may also call `triage` with `decision="deferred"` or
+`decision="declined"`, the brief digest, actor, rationale, request ID and
+`expected_triage_revision`. Each decision appends a private entry with the full
+brief and its digest. Only acceptance creates a project. Start at local triage
+revision 0. Read `triage_history(store, candidate_id)` before reconsidering;
+both `accept` and `triage` compare the supplied revision inside the write
+transaction. An explicitly accepted second attempt opens a separate project.
+Earlier decisions and existing studies remain available. Local triage history
+is accessible without the candidate still being present in the public snapshot.
+
+Passage snapshots and cross-source deduplication remain planned. The brief digest
+identifies the bundled proposal. Verifying linked papers and datasets requires
+their own source records and checks.
+
+Run `python3 -m unittest tests.test_discovery` to check review gates,
+version pinning, public/private separation and static output.
+
+An explicit CLI refresh can check a fixed public query in Crossref; the private cache records citation snapshots and freshness. See [the lookup contract](METADATA_LOOKUP.md) and [ADR 0002](decisions/0002-bounded-metadata.md). An online lookup does not modify a candidate brief.
 
 ## Goal
 
@@ -31,14 +69,12 @@ being added. No discovery or publication action runs autonomously.
 | Triage | Ranked candidate backlog | Scores explainable; candidates remain suggestions until approved |
 | Accept or decline | Research brief and decision record | Operator acknowledges constraints, evaluation and known limitations before handing the brief to the research workflow |
 
-### Metadata-search proposal
+### Metadata search
 
-Start with an offline, versioned catalog. A later literature-intake component may
-offer an operator-initiated, bounded metadata lookup for reviewed query terms in
-these domains. The [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
+The operator can submit a bounded metadata lookup using the fixed public query
+for each reviewed domain. The [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
 exposes deposited scholarly metadata, including title, DOI, publication date,
-and sometimes abstracts. Check its official access and rate-limit guidance before
-implementing a connector. Its results may be incomplete, duplicated, or outdated;
+and sometimes abstracts. The current connector requests DOI, title and publication date. Its results may be incomplete, duplicated, or outdated;
 metadata is not full-text evidence. Use the publisher or archive record to verify
 the candidate source and check corrections and retractions separately. Avoid
 sending personal data or local research contents to external sources.
@@ -106,9 +142,8 @@ should be reevaluated as references, data availability or constraints change.
 
 ## What the starter can and cannot claim
 
-The backlog demonstrates data-centered research-question design using specific
-public references. It does not run literature queries, verify dataset downloads,
-calculate novelty, execute experiments, discover objects, or submit manuscripts.
-The next milestone is an operator-reviewed intake and record schema; a successful
+The backlog captures data-centered research questions with public references.
+An optional bibliographic lookup can inform the operator’s review. Dataset rights,
+measurement provenance and novelty require separate verification. A successful
 pilot is a well-documented candidate whose data and validation design can be
 confirmed independently, not a large count of unreviewed model suggestions.

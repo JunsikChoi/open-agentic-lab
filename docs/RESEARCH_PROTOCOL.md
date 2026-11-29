@@ -1,10 +1,28 @@
 # Research protocol and evidence contract
 
-**Status:** proposed design for the local, operator-guided research lab. This is a specification, not an implemented orchestration engine, an external peer-review service, or a guarantee of scientific discovery. See the repository README for implemented capabilities.
+**Implementation status.** The local kernel persists versioned human artifacts and G1–G7 decisions, supports a fixed synthetic comparison, a [CAMELS-KR development pilot](CAMELS_KR_PILOT.md) and explicitly approved local synthetic walkthrough exports. The evidence maturity ladder, general empirical execution, independent replication and expert review below are design targets. See [the local foundation decision](decisions/0001-local-foundation.md).
+
+### Exercising the local protocol
+
+Run `python3 -m unittest -v tests.test_workflow` from the checkout. This includes a complete walkthrough and attempted transitions with stale decisions, missing prerequisites, altered inputs, overlapping evaluation groups, a failed run and a subsequent revision. The fixture requires Linux with CPython and libseccomp. Use `python3 -m apps.cli fixture-template STAGE` to inspect the exact input object for each editable stage. Templates are synthetic examples for an operator to edit and review.
+
+| Stage | Local contract |
+| --- | --- |
+| Literature | Record citation, exact location, source version and limitations. Human review establishes relevance. |
+| Hypothesis | Freeze the project question, falsifier, alternatives, baseline, metric, units, method ID/version, exclusions, evaluation and stopping rule. Choose illustrative, exploratory or confirmatory scope. |
+| Data | Record dataset ID, provider, source, access date, version, SHA-256, license, units, observation type, period, transformations, partition and quality limits. The current public-data shape accepts documented observations. A confirmatory manifest additionally requires a `split` object with a group `unit` and nonempty, duplicate-free, disjoint `development_ids` and `evaluation_ids` arrays. Each group label identifies a site, time block or other declared unit. A revised confirmatory protocol must choose fresh evaluation groups for the same dataset; prior accepted partitions remain in history. The operator checks actual observational independence and licensing. |
+| Analysis | The operator initiates the synthetic fixture or the CAMELS-KR exploratory comparison after G3. The latter requires the hydrology domain, an exact development member and a protocol bound to the installed method digest. Both paths preserve successful and unsuccessful computations with their input references. |
+| Validation | Record checks performed, independence and limitations. Acceptance can record supportive, contradictory, null or inconclusive outcomes. The synthetic route records these outcomes with illustrative scope. An outcome from the development pilot carries exploratory development scope. |
+| Manuscript | Record a draft, a designated claim, its basis stage, limitations and AI assistance. The kernel pins the named reviewed basis artifact and digest. General multi-claim manuscript coverage remains planned. |
+| Review | Record findings, independence, conflicts and limitations. A decision at G7 produces the `ready` stage. Export requires an additional approval of the current revision. |
+
+Operator actions run in a single-user trusted CLI. Actor names identify the investigator's entries in the audit log. Reviewers cannot be independently authenticated by this local system. `accepted` moves to the next stage only after the required current artifact exists. `changes_requested` calls for a replacement artifact. A paused or rejected study can reopen at the same or an earlier stage with a reason. Reopening clears the active artifacts and decisions at and after that stage and keeps the old records readable. Changing the question reopens at literature. Each request ID identifies one exact mutation and its resulting revision.
+
+A failed computation sets the project to `changes_requested` at analysis and records its reason. A retry with the original request ID returns the same outcome. A new explicit request can run again and points to the earlier attempt. The current local implementation holds a single writer transaction over each bounded computation to serialize duplicate attempts. Long-running or paid jobs will require a different leasing protocol.
 
 ## 1. Research scope and principles
 
-Open Agentic Lab is intended for benign empirical research using public scientific data in explicitly supported areas, initially observational astronomy, hydrology and climate science, environmental monitoring, energy-data analysis, and non-safety-critical civilian manufacturing metrology. Research questions must have observable outcomes and bounded, independently inspectable methods. Domains such as biological engineering or pathogen research, vulnerability exploitation or offensive cyber operations, weapons research, hazardous materials, and safety-critical operational decisions are not supported. A new domain requires an explicit, documented maintainer review before it is available.
+Open Agentic Lab is intended for benign empirical research using public scientific data in explicitly supported areas, initially observational astronomy, hydrology and climate science, environmental monitoring, and ordinary energy/building measurements. Research questions must have observable outcomes and bounded, independently inspectable methods. Domains such as biological engineering or pathogen research, vulnerability exploitation or offensive cyber operations, weapons research, hazardous materials, and safety-critical operational decisions are not supported. A new domain requires an explicit, documented maintainer review before it is available.
 
 The human investigator owns the scientific question, interprets evidence, approves what may be shared, and is responsible for authorship. A language model is an assistant, not an investigator of record or a verifier of its own conclusions. It may propose a narrow hypothesis, alternatives, criticism, or draft wording from previously reviewed inputs. Results produced by statistical computation and observations are distinct from model commentary. Untrusted text in a paper or dataset is evidence to inspect, not executable instructions.
 
@@ -56,7 +74,7 @@ Each requested transition should refer to a specific current project revision an
 - `project_id`, `expected_revision`, `from_stage`, `to_stage`;
 - gate identifier (`G1`–`G7`), gate decision (`accepted`, `changes_requested`, `rejected`, or `paused`), responsible human reviewer, timestamp, rationale;
 - immutable artifact IDs and hashes supporting the decision;
-- scientific outcome (`supportive`, `contradictory`, `inconclusive`, or `not_evaluated`), independent from the decision.
+- scientific outcome (`supportive`, `contradictory`, `null`, `inconclusive`, or `not_evaluated`), independent from the decision.
 
 Transitions should reject stale revisions and missing dependencies, rather than silently overwrite prior records or mark a missing result as a pass. Approval is revision-specific and cannot be reused after a substantive change. Review and publication metadata should never be derived from model confidence scores.
 

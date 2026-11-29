@@ -1,6 +1,27 @@
 # Open Agentic Lab — public research portal (proposal)
 
-**Status: product design, not an implemented or deployed service.** The local research framework remains independently installable. The public portal is a curated, optional coordination layer; it does not host people's private labs, execute agents, or establish scientific truth.
+**Implemented P0 static catalogue, available locally.** Build with
+`python3 -m apps.portal /path/to/new-catalogue` and open the generated
+`index.html`. The destination must be new and its parent must exist. The build
+requires neither network access nor a local lab database. Every page works
+from disk and under a static hosting subdirectory. No site is deployed by this command.
+
+The Korean homepage introduces the lab before the candidate list. Its English
+counterpart is `index.en.html`. Every field, question, results page and contribution
+guide has both a Korean and an English edition. The language links switch to the
+corresponding page, including the current field filter, and subsequent navigation
+uses the chosen language. Both editions download the same original, English
+release-pinned JSON bytes. The public builder takes no private lab input.
+
+The release contains the five public candidate briefs, field filters, per-brief
+source and evaluation details, versioned JSON downloads, contribution guidance,
+and an empty reviewed-results view. Each field, including a field with zero
+briefs, has a shareable page. The source allowlist and review procedure are
+described in [the public catalogue](../catalog/README.md). The current briefs
+are proposed studies with unresolved novelty and data rights questions.
+Real result submissions, public attempt records, importer and moderation contracts
+belong to P1/P2. Run `python3 -m unittest tests.test_discovery.PortalTests tests.test_portal_languages`
+to check reproducibility, link integrity, output isolation and existing-file preservation.
 
 ## Vision
 

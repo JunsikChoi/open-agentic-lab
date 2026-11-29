@@ -1,6 +1,26 @@
-# Research dissemination (proposal)
+# Research dissemination
 
 The system prepares traceable packages for the human investigator. It is not a publisher, preprint service, journal or peer reviewer. Export is a local operation; a reviewer explicitly authorizes any external sharing outside the lab.
+
+## Implemented local walkthrough export
+
+The CLI supports a private JSON bundle of the completed synthetic walkthrough. A human first accepts the stage-specific review at G7. A separate `approve-export` command names the exact current revision, records the operator and rationale, and requires confirmation that rights and privacy were checked. Export reads a consistent snapshot and checks the digest of the approved bundle. Reopening or otherwise changing the project invalidates that revision's authorization.
+
+The package carries the current frozen artifacts and matching G1–G7 decisions, input references, method/environment versions, illustrative metrics and outcome, limitations, manuscript text, the SHA-256 of its UTF-8 bytes, and rerun instructions. The bundle digest uses compact, key-sorted UTF-8 JSON of the `contents` object with unescaped Unicode. Only the current seven reviewed artifacts and decisions enter the contents. The source project and provider logs can contain additional private records; review the actual included text, including actor names and decision rationales, before making an export. The top-level approval is included so another reader can verify which exact contents the operator selected.
+
+The export verifier runs the ten-row synthetic method. CAMELS-KR development runs remain in the private journal. Every bundle carries `kind: synthetic_software_walkthrough`, `evidence_class: demo` and `empirical_outcome: not_evaluated`. The operator may use it to repeat the fixture and inspect the software. External review, archive deposits, public catalogue release and venue submission remain manual activities. A general scientific manuscript and dataset package remains planned.
+
+A recipient with a trusted checkout can check a saved bundle offline:
+
+```bash
+python3 -m apps.cli verify-export --input BUNDLE.json
+```
+
+The verifier checks ownership, immutable record digests, the G1–G7 sequence, upstream references, frozen dataset/method identity, the manuscript digest and approval's contents digest. It runs the installed fixed fixture and compares its manifest, method hash, row count, metrics and limitations. It reports Python/environment differences separately. For a direct comparison, run `python3 -c 'import json; from workers.fixture import run_fixture; print(json.dumps(run_fixture(), indent=2))'`. Compare its `dataset_sha256`, `method.sha256`, `row_count` and `metrics` with `contents.stages.analysis.artifact.payload.result` in the JSON bundle.
+
+Bundle hashes establish internal consistency. An investigator can edit text and regenerate hashes, so reviewer identity, source truth and acquisition rights require separate verification. Reproducing the ten synthetic rows exercises the installed software. The verifier selects no input file, method, command or network location from the bundle.
+
+Run `python3 -m unittest -v tests.test_workflow` to verify acceptance, scoped export approval, digest matching and rejection of a stale approval after rework.
 
 ## Before analysis
 

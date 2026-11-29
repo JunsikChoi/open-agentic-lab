@@ -42,3 +42,8 @@ uploads/
 .DS_Store
 .idea/
 .vscode/
+.ruff_cache/
+*.sqlite3-journal
+
+# Local master-session working notes (never committed)
+work/

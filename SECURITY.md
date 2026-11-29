@@ -2,13 +2,13 @@
 
 ## Supported environment
 
-Open Agentic Lab is currently a **design scaffold**, not a running application. Its proposed first runtime is a single-investigator local application. Implement and use it on a trusted host, bound to `127.0.0.1`; do not expose its HTTP port to the internet, other devices, reverse proxies, or shared hosting without first designing and verifying authentication and isolation. Anyone able to access the local service or database should be treated as having access to the lab's records and actions.
+Open Agentic Lab currently supports a trusted single-investigator Linux host. The read-only web application binds to `127.0.0.1`; do not expose its HTTP port to the internet, other devices, reverse proxies, or shared hosting without first designing and verifying authentication and isolation. Anyone able to access the local service or database should be treated as having access to the lab's records and actions.
 
 Keep the workspace and backups private according to the data you use. Store secrets in local environment configuration, never in source or artifacts. Review source changes before running them and keep Python updated. Do not paste API keys or sensitive documents into opportunity or dataset metadata fields. Enable external model suggestions or bibliographic queries only if the corresponding network and privacy implications are acceptable.
 
 ## Responsible scope
 
-The intended scope is benign, non-sensitive empirical science. Enforce these requirements in the initial MVP:
+The intended scope is benign, non-sensitive empirical science. The local workflow and future integrations have the following scope:
 
 - Research opportunities are curated rather than arbitrary automated topics.
 - Data analysis is restricted to a documented numeric comparison; arbitrary code execution and agent-controlled tools are not supported.
