@@ -55,7 +55,7 @@ After G7, `approve-export` requires `--rights-checked` and approves the exact cu
 - `external_review: "not_obtained"` and `publication: "not_published"`;
 - mandatory limitations from validation, manuscript, review and the analysis.
 
-`verify-export` recomputes every record digest, the G1–G7 chain and the approval digest. It re-derives the evidence level, outcome, claims and limitations from the bundled records and refuses any mismatch, so a bundle cannot carry an inflated label. It does not re-execute empirical data. Repeating the analysis requires the operator's verified source bytes for the recorded dataset SHA-256.
+`verify-export` recomputes every record digest, the G1–G7 chain and the approval digest. It re-derives the evidence level, outcome, claims and limitations from the bundled records and refuses any mismatch, so a bundle cannot carry an inflated label. It does not re-execute empirical data. Repeating the analysis requires the operator's verified source bytes for the recorded dataset SHA-256. The digests establish internal consistency, not authorship: anyone can recompute them, and the bundle carries no signature.
 
 A failed computation sets the project to `changes_requested` at analysis and records its reason. A retry with the original request ID returns the same outcome. A new explicit request can run again and points to the earlier attempt. The current local implementation holds a single writer transaction over each bounded computation to serialize duplicate attempts. Long-running or paid jobs will require a different leasing protocol.
 
