@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Sequence
 
 from workers import camels_kr
@@ -11,7 +12,7 @@ from . import camels_pilot, evidence
 from .store import Conflict, LabError, Store
 
 from .protocol import (
-    ARTIFACT_KINDS, OUTCOMES, STAGES,
+    ARTIFACT_KINDS, OUTCOMES, SHA256_PATTERN, STAGES,
     DEMO_SHA256 as DEMO_SHA256, EXAMPLE_INPUTS as EXAMPLE_INPUTS,
     evidence_record_error, json_digest, record_ref, validate_content, validate_fixture_inputs,
     validate_reproduction, validate_text,
@@ -272,6 +273,88 @@ def _analysis(store: Store, id: str, revision: int, request_id: str, actor: str,
         return {"status": status}, [{"kind": "run", "payload": body}]
 
     return store.mutate(id, revision, request_id, method, {"actor": actor}, apply)
+
+
+def reserved_evaluation_blocker(project: dict, records: list[dict]) -> str | None:
+    """Explain why a reserved-gauge evaluation is not allowed now, or return None. Reads no file."""
+    if project["status"] in ("paused", "rejected"):
+        return "reopen this stage with a reason before continuing"
+    run = accepted_inputs(records).get("analysis")
+    result = (run or {}).get("payload", {}).get("result") or {}
+    if (run is None or run["kind"] != "run" or run["payload"].get("status") != "succeeded"
+            or run["payload"].get("evidence_class") != "development_estimate"
+            or (result.get("method") or {}).get("id") != evidence.CAMELS_METHOD_ID):
+        return "a reserved evaluation requires an accepted G4 CAMELS-KR development run"
+    if result["method"].get("sha256") != camels_kr.method_identity()["sha256"]:
+        return "the installed CAMELS-KR method differs from the frozen development run; review a new run first"
+    spent = next((r for r in records if r["kind"] == "reserved_evaluation"
+                  and r["payload"].get("status") == "succeeded"), None)
+    if spent is not None:
+        return (f"the reserved gauge holdout was already evaluated in this project (record {spent['id']}); "
+                "a second evaluation is refused")
+    return None
+
+
+def camels_evaluate_reserved(store: Store, id: str, revision: int, request_id: str, actor: str, *,
+                             confirm_reserved_once: bool, reserved_sha256: str | None = None) -> dict:
+    """Score the frozen, accepted development predictors once on the separately prepared reserved gauge.
+
+    The G4 development run is never modified. A failed attempt is recorded and may be retried; a
+    succeeded evaluation spends the holdout for this project.
+    """
+    validate_text(actor, "actor", 120)
+    if confirm_reserved_once is not True:
+        raise LabError("confirm that the reserved gauge is evaluated once with the frozen development predictors")
+    if reserved_sha256 is not None and (not isinstance(reserved_sha256, str)
+                                        or not re.fullmatch(SHA256_PATTERN, reserved_sha256)):
+        raise LabError("reserved_sha256 must be a lowercase SHA-256")
+
+    def apply(project, records):
+        blocker = reserved_evaluation_blocker(project, records)
+        if blocker:
+            raise LabError(blocker)
+        accepted = accepted_inputs(records)
+        camels_pilot.validate_inputs(project, accepted)
+        prepared = camels_pilot.prepared_reserved(store.directory)
+        if reserved_sha256 is not None:
+            if reserved_sha256 not in prepared:
+                raise LabError("prepare this reserved gauge digest with camels-prepare-reserved first")
+            digest = reserved_sha256
+        elif len(prepared) == 1:
+            digest = prepared[0]
+        else:
+            raise LabError("prepare the reserved gauge with camels-prepare-reserved first" if not prepared
+                           else "several reserved gauge files are prepared; choose one by SHA-256")
+        run = accepted["analysis"]
+        body = {"actor": actor, "evidence_class": "independent_evaluation", "development_run": record_ref(run),
+                "depends_on": [record_ref(accepted[key]) for key in ("hypothesis", "data")],
+                "confirm_reserved_once": True, "reserved_sha256": digest,
+                "prior_failed_attempts": [r["id"] for r in records if r["kind"] == "reserved_evaluation"],
+                "lab_prior_uses": _lab_reserved_uses(store, project["id"], digest)}
+        try:
+            body["result"] = camels_pilot.evaluate_reserved(store.directory, run["payload"]["result"], digest)
+        except (camels_kr.PilotError, OSError, LabError) as error:
+            body.update(status="failed", error=str(error)[:500])
+        else:
+            body["status"] = "succeeded"
+        return _clear_approval(project), [{"kind": "reserved_evaluation", "payload": body}]
+
+    params = {"actor": actor, "confirm_reserved_once": True, "reserved_sha256": reserved_sha256}
+    return store.mutate(id, revision, request_id, "camels_evaluate_reserved", params, apply)
+
+
+def _lab_reserved_uses(store: Store, project_id: str, digest: str) -> list[dict]:
+    """Disclose succeeded evaluations of the same reserved bytes in other projects of this lab."""
+    uses = []
+    for other in store.projects():
+        if other["id"] == project_id:
+            continue
+        for record in store.records(other["id"]):
+            body = record["payload"]
+            if (record["kind"] == "reserved_evaluation" and body.get("status") == "succeeded"
+                    and body.get("reserved_sha256") == digest):
+                uses.append({"project_id": other["id"], "record_id": record["id"]})
+    return uses
 
 
 def _release_contents(project: dict, records: list[dict]) -> dict:

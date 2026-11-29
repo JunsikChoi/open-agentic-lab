@@ -462,6 +462,53 @@ def workbench_reproductions(records: list[dict], accepted: dict) -> list[dict[st
     return items[::-1]
 
 
+def workbench_reserved_evaluations(records: list[dict], accepted: dict) -> list[dict[str, Any]]:
+    """Every reserved-gauge attempt, newest first, including failed and superseded-lineage ones."""
+    current = {r["id"] for r in evidence.lineage_reserved_evaluations(records, accepted.get("analysis"))}
+    items = []
+    for record in records:
+        if record["kind"] != "reserved_evaluation":
+            continue
+        payload = record["payload"]
+        result = payload.get("result") or {}
+        items.append({
+            "id": record["id"], "revision": record["revision"], "created_at": record["created_at"],
+            "sha256": record["sha256"], "actor": payload["actor"], "status": payload["status"],
+            "error": payload.get("error"), "development_run_id": payload["development_run"]["id"],
+            "reserved_sha256": payload["reserved_sha256"], "evidence_class": payload["evidence_class"],
+            "current_lineage": record["id"] in current, "lab_prior_uses": payload.get("lab_prior_uses", []),
+            "metrics": result.get("metrics"), "paired_days": result.get("paired_days"),
+            "coverage": result.get("coverage"), "fallback_months": result.get("fallback_months"),
+            "frozen_monthly_medians": result.get("frozen_monthly_medians"),
+            "frozen_pooled_median": result.get("frozen_pooled_median"),
+            "reserved_dataset": result.get("reserved_dataset"),
+        })
+    return items[::-1]
+
+
+def _reserved_action(store: Store, project: dict, records: list[dict]) -> dict[str, Any] | None:
+    """Offer the separately confirmed reserved-gauge route only for a CAMELS-KR hydrology study."""
+    if project["domain"] != "hydrology":
+        return None
+    reason = workflow.reserved_evaluation_blocker(project, records)
+    try:
+        prepared = camels_pilot.prepared_reserved(store.directory)
+    except OSError:
+        prepared = []
+    if reason is None and not prepared:
+        reason = "prepare the reserved gauge with camels-prepare-reserved first"
+    return {
+        "method": "camels-eval-reserved",
+        "label_en": "CAMELS-KR reserved-basin evaluation (single use)",
+        "label_ko": "CAMELS-KR 예비 유역 평가 (1회 한정)",
+        "eligible": reason is None,
+        "reason": reason,
+        "requires_confirmation": "confirm_reserved_once",
+        "prepared_reserved_sha256": prepared,
+        "evidence_class": "independent_evaluation",
+    }
+
+
 def project_workbench(store: Store, project_id: str) -> dict[str, Any]:
     """Build the complete single-fetch workbench state for one project."""
     project, records = store.read_project(project_id)
@@ -532,6 +579,8 @@ def project_workbench(store: Store, project_id: str) -> dict[str, Any]:
         "graph": build_provenance_graph(records, standings),
         "claims": workbench_claims(records, active, standings),
         "reproductions": workbench_reproductions(records, accepted),
+        "reserved_evaluations": workbench_reserved_evaluations(records, accepted),
+        "reserved_evaluation_action": _reserved_action(store, project, records),
     }
 
 
