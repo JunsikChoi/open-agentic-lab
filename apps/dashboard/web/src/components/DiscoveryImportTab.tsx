@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { AlertTriangle, CheckCircle2, ExternalLink, FileJson, ShieldCheck, Upload } from 'lucide-react'
 import { importPublicBrief } from '../api'
 import { useLab } from '../context/LabContext'
-import { domainName, t } from '../i18n'
+import { domainName, safeHttpsUrl, t } from '../i18n'
 import type { EnrichedCandidate, ImportedPublicBriefResult } from '../types'
 import { FeasibilityChart } from './Charts'
 import { Badge, HashChip, Panel } from './ui'
@@ -256,24 +256,30 @@ export function DiscoveryImportTab({
               </div>
 
               <div className="flex flex-wrap items-center gap-3 text-xs">
-                <a
-                  href={result.brief.source_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
-                >
-                  <span>{result.brief.source_title}</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-                <a
-                  href={result.brief.data_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 hover:underline dark:text-slate-300"
-                >
-                  <span>{t(lang, '데이터 출처', 'Data URL')}</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
+                {safeHttpsUrl(result.brief.source_url) ? (
+                  <a
+                    href={safeHttpsUrl(result.brief.source_url)!}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    <span>{result.brief.source_title}</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                ) : (
+                  <span className="font-medium text-slate-600 dark:text-slate-300">{result.brief.source_title}</span>
+                )}
+                {safeHttpsUrl(result.brief.data_url) && (
+                  <a
+                    href={safeHttpsUrl(result.brief.data_url)!}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 hover:underline dark:text-slate-300"
+                  >
+                    <span>{t(lang, '데이터 출처', 'Data URL')}</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
               </div>
             </div>
           </div>

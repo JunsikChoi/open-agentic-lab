@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Database, ExternalLink, FileSpreadsheet, Lock, Sparkles } from 'lucide-react'
 import { useLab } from '../context/LabContext'
-import { domainName, statusName, t } from '../i18n'
+import { domainName, safeHttpsUrl, statusName, t } from '../i18n'
 import { CoverageBars } from '../components/Charts'
 import { Badge, EmptyState, HashChip, Panel, statusTone } from '../components/ui'
 
@@ -45,15 +45,17 @@ export function InputsPage() {
             }
             subtitle={item.source_title}
             action={
-              <a
-                href={item.source_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:border-slate-700 dark:text-blue-400 dark:hover:bg-blue-950/40"
-              >
-                <span>{t(lang, '공식 데이터 출처', 'Official Source')}</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
+              safeHttpsUrl(item.source_url) ? (
+                <a
+                  href={safeHttpsUrl(item.source_url)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:border-slate-700 dark:text-blue-400 dark:hover:bg-blue-950/40"
+                >
+                  <span>{t(lang, '공식 데이터 출처', 'Official Source')}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              ) : undefined
             }
           >
             <div className="grid gap-5 lg:grid-cols-12">
@@ -157,7 +159,7 @@ export function InputsPage() {
                 </div>
               )}
               <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-                <div className="break-all">python3 -m apps.cli stars-prepare --file &lt;dev_lightcurves.csv&gt;</div>
+                <div className="break-all">python3 -m apps.cli stars-prepare --input &lt;dev_lightcurves.csv&gt;</div>
               </div>
             </div>
 
@@ -186,7 +188,7 @@ export function InputsPage() {
                 </div>
               )}
               <div className="rounded-lg border border-amber-200/80 bg-white px-2.5 py-2 font-mono text-[11px] text-slate-600 dark:border-amber-900/60 dark:bg-slate-950 dark:text-slate-300">
-                <div className="break-all">python3 -m apps.cli stars-prepare-reserved --file &lt;reserved_lightcurves.csv&gt;</div>
+                <div className="break-all">python3 -m apps.cli stars-prepare-reserved --input &lt;reserved_lightcurves.csv&gt;</div>
               </div>
             </div>
           </div>

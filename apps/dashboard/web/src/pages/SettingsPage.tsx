@@ -140,6 +140,7 @@ export function SettingsPage() {
         api_key_env: apiKeyEnv.trim() || null,
       })
       syncFormFromSettings(updated)
+      setLlamaCheck(null)
       notify(
         'success',
         t(
@@ -178,6 +179,7 @@ export function SettingsPage() {
         api_key_env: null,
       })
       syncFormFromSettings(updated)
+      setLlamaCheck(null)
       notify('success', t(lang, '제공자 설정이 기본값으로 복원되었습니다.', 'Provider settings reset to defaults.'))
       await refreshAll()
     } catch (err: any) {

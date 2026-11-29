@@ -1246,9 +1246,9 @@ export function ProjectWorkbenchPage() {
                         value={localAlias}
                         onChange={(e) => setLocalAlias(e.target.value)}
                         placeholder={
-                          lab?.provider_settings?.default_model
+                          suggestProvider === 'openai_compat' && lab?.provider_settings?.default_model
                             ? `${t(lang, '기본 모델', 'Default')}: ${lab.provider_settings.default_model}`
-                            : t(lang, '모델 이름 / --alias 입력…', 'Enter model name / --alias…')
+                            : t(lang, '모델 이름 / --alias 필수 입력…', 'Enter model name / --alias…')
                         }
                         className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                       />
@@ -1262,7 +1262,10 @@ export function ProjectWorkbenchPage() {
                       type="button"
                       disabled={
                         !!busy ||
-                        (suggestProvider === 'llama.cpp' && !localAlias.trim() && !lab?.provider_settings?.default_model)
+                        (suggestProvider === 'llama.cpp' && !localAlias.trim()) ||
+                        (suggestProvider === 'openai_compat' &&
+                          !localAlias.trim() &&
+                          !lab?.provider_settings?.default_model)
                       }
                       onClick={handleSuggest}
                       className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-violet-500 disabled:opacity-50"

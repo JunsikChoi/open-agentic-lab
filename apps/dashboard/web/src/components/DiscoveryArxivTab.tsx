@@ -29,7 +29,7 @@ import {
   triageSynthesizedCandidate,
 } from '../api'
 import { useLab } from '../context/LabContext'
-import { domainName, formatDateTime, statusName, t } from '../i18n'
+import { domainName, formatDateTime, safeHttpsUrl, statusName, t } from '../i18n'
 import type {
   ArxivSnapshot,
   DomainPreset,
@@ -213,7 +213,7 @@ export function DiscoveryArxivTab({
         arxiv_ids: selectedArxivIds.length > 0 ? selectedArxivIds : null,
         focus: synthFocus.trim() || null,
         provider: synthProvider,
-        model: synthModel.trim() || null,
+        model: synthProvider === 'mock' ? null : synthModel.trim() || null,
         actor: synthActor.trim() || defaultActor,
       })
       setLastRun(run)
@@ -592,10 +592,11 @@ export function DiscoveryArxivTab({
                 </label>
                 <input
                   id="synth-model"
-                  value={synthModel}
+                  value={synthProvider === 'mock' ? '' : synthModel}
                   onChange={(e) => setSynthModel(e.target.value)}
+                  disabled={synthProvider === 'mock'}
                   placeholder={defaultModelPlaceholder}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
                 />
               </div>
 
@@ -837,24 +838,28 @@ export function DiscoveryArxivTab({
                               ))}
                             </div>
                             <div className="flex shrink-0 items-center gap-2">
-                              <a
-                                href={paper.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
-                              >
-                                <span>arXiv abs</span>
-                                <ExternalLink className="h-3 w-3" />
-                              </a>
-                              <a
-                                href={paper.pdf_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 font-medium text-slate-600 hover:underline dark:text-slate-300"
-                              >
-                                <span>PDF</span>
-                                <ExternalLink className="h-3 w-3" />
-                              </a>
+                              {safeHttpsUrl(paper.url) && (
+                                <a
+                                  href={safeHttpsUrl(paper.url)!}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
+                                >
+                                  <span>arXiv abs</span>
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
+                              {safeHttpsUrl(paper.pdf_url) && (
+                                <a
+                                  href={safeHttpsUrl(paper.pdf_url)!}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 font-medium text-slate-600 hover:underline dark:text-slate-300"
+                                >
+                                  <span>PDF</span>
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
                             </div>
                           </div>
 
@@ -1093,18 +1098,27 @@ export function DiscoveryArxivTab({
                     <div className="flex flex-wrap gap-2">
                       {cand.cited_arxiv_ids.map((cid) => {
                         const paper = paperById.get(cid)
-                        return (
+                        const href = safeHttpsUrl(paper?.url ?? `https://arxiv.org/abs/${encodeURIComponent(cid)}`)
+                        return href ? (
                           <a
                             key={cid}
-                            href={paper?.url ?? `https://arxiv.org/abs/${cid}`}
+                            href={href}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-xs text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
                           >
                             <span className="shrink-0 font-mono font-semibold">arXiv:{cid}</span>
                             {paper?.title && <span className="truncate">{paper.title}</span>}
                             <ExternalLink className="h-3 w-3 shrink-0" />
                           </a>
+                        ) : (
+                          <span
+                            key={cid}
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+                          >
+                            <span className="shrink-0 font-mono font-semibold">arXiv:{cid}</span>
+                            {paper?.title && <span className="truncate">{paper.title}</span>}
+                          </span>
                         )
                       })}
                     </div>

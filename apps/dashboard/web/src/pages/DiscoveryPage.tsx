@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { acceptCandidate, fetchDiscovery, fetchMetadata, refreshMetadata, triageCandidate } from '../api'
 import { useLab } from '../context/LabContext'
-import { domainName, formatDateTime, statusName, t } from '../i18n'
+import { domainName, formatDateTime, safeHttpsUrl, statusName, t } from '../i18n'
 import type { CustomDomainDefinition, DomainPreset, EnrichedCandidate, MetadataSummary } from '../types'
 import { FeasibilityChart } from '../components/Charts'
 import { CustomDomainModal } from '../components/CustomDomainModal'
@@ -66,12 +66,9 @@ export function DiscoveryPage() {
   const [domainPreset, setDomainPreset] = useState<DomainPreset | null>(null)
   const [editingDomain, setEditingDomain] = useState<CustomDomainDefinition | null>(null)
 
-  // Sync mainTab if URL query changes (e.g. via CommandPalette)
+  // Sync mainTab if URL query changes (e.g. via CommandPalette or sidebar)
   useEffect(() => {
-    const paramTab = searchParams.get('tab')
-    if (paramTab) {
-      setMainTab(parseTabParam(paramTab))
-    }
+    setMainTab(parseTabParam(searchParams.get('tab')))
   }, [searchParams])
 
   const switchTab = (next: DiscoveryTab) => {
@@ -90,10 +87,8 @@ export function DiscoveryPage() {
     try {
       const res = await fetchDiscovery({ q: query, domain: domain || undefined })
       setItems(res.items)
-      if (res.items.length > 0 && !allSampleCandidate) {
-        setAllSampleCandidate(res.items[0])
-      }
       if (res.items.length > 0) {
+        setAllSampleCandidate((prev) => prev ?? res.items[0])
         setSelectedId((prev) => (prev && res.items.some((i) => i.id === prev) ? prev : res.items[0].id))
       } else {
         setSelectedId(null)
@@ -103,7 +98,7 @@ export function DiscoveryPage() {
     } finally {
       setLoading(false)
     }
-  }, [query, domain, notify, allSampleCandidate])
+  }, [query, domain, notify])
 
   useEffect(() => {
     const timer = setTimeout(loadCandidates, 120)
@@ -577,28 +572,37 @@ export function DiscoveryPage() {
                               {t(lang, '1차 문헌 및 데이터 출처', 'Primary Reference & Data Sources')}
                             </h4>
                             <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <a
-                                href={selected.source_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
-                              >
-                                <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                                <span className="break-words">{selected.source_title}</span>
-                                <ExternalLink className="h-3 w-3 shrink-0" />
-                              </a>
+                              {safeHttpsUrl(selected.source_url) ? (
+                                <a
+                                  href={safeHttpsUrl(selected.source_url)!}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="break-words">{selected.source_title}</span>
+                                  <ExternalLink className="h-3 w-3 shrink-0" />
+                                </a>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-slate-300">
+                                  <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="break-words">{selected.source_title}</span>
+                                </span>
+                              )}
                               <span className="text-slate-400">({selected.source_date})</span>
                             </div>
                             <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <a
-                                href={selected.data_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-700 hover:border-blue-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                              >
-                                <span>{t(lang, '공식 데이터 저장소', 'Primary Dataset')}</span>
-                                <ExternalLink className="h-3 w-3" />
-                              </a>
+                              {safeHttpsUrl(selected.data_url) && (
+                                <a
+                                  href={safeHttpsUrl(selected.data_url)!}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-700 hover:border-blue-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                                >
+                                  <span>{t(lang, '공식 데이터 저장소', 'Primary Dataset')}</span>
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
                               <HashChip hash={selected.sha256} label="BRIEF SHA-256" />
                             </div>
                           </div>
