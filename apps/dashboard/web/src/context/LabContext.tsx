@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { fetchLab, fetchReviews, fetchWorkspace } from '../api'
+import { setDynamicDomainRegistry } from '../i18n'
 import type { LabSummary, Lang, ReviewQueue, Theme, WorkspaceSnapshot } from '../types'
 
 interface Toast {
@@ -87,6 +88,7 @@ export function LabProvider({ children }: { children: React.ReactNode }) {
     try {
       setError(null)
       const [labRes, wsRes, revRes] = await Promise.all([fetchLab(), fetchWorkspace(), fetchReviews()])
+      setDynamicDomainRegistry(labRes.domain_registry ?? null)
       setLab(labRes)
       setWorkspace(wsRes)
       setReviews(revRes)

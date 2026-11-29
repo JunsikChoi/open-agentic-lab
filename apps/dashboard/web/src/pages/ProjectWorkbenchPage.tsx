@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Download,
+  FileJson,
   FileText,
   GitBranch,
   GitCompare,
@@ -54,6 +55,7 @@ import {
   validateStructuredClaims,
 } from '../components/ClaimsAndReproduction'
 import { ProvenanceGraph } from '../components/ProvenanceGraph'
+import { PublicManifestModal } from '../components/PublicManifestModal'
 import { RecordDrawer } from '../components/RecordDrawer'
 import { RunComparePanel } from '../components/RunComparePanel'
 import { Badge, ConflictBanner, EmptyState, HashChip, Modal, Panel, statusTone } from '../components/ui'
@@ -77,7 +79,7 @@ const LONG_FIELDS = new Set(['draft', 'limitations', 'ai_disclosure', 'hypothesi
 
 export function ProjectWorkbenchPage() {
   const { projectId } = useParams<{ projectId: string }>()
-  const { lang, actor, notify, refreshAll } = useLab()
+  const { lang, lab, actor, notify, refreshAll } = useLab()
   const [wb, setWb] = useState<ProjectWorkbench | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -97,7 +99,7 @@ export function ProjectWorkbenchPage() {
   const [decisionOutcome, setDecisionOutcome] = useState('not_evaluated')
 
   // Role suggestion state
-  const [useLocalLlama, setUseLocalLlama] = useState(false)
+  const [suggestProvider, setSuggestProvider] = useState<'mock' | 'llama.cpp' | 'openai_compat'>('mock')
   const [localAlias, setLocalAlias] = useState('')
 
   // Revise modal state
@@ -106,10 +108,11 @@ export function ProjectWorkbenchPage() {
   const [reviseReason, setReviseReason] = useState('')
   const [reviseQuestion, setReviseQuestion] = useState('')
 
-  // Export approval state
+  // Export approval & Portal P1 manifest preview state
   const [exportReason, setExportReason] = useState('')
   const [rightsChecked, setRightsChecked] = useState(false)
   const [lastExport, setLastExport] = useState<{ path: string; sha256: string; bytes: number; kind?: string } | null>(null)
+  const [manifestModalOpen, setManifestModalOpen] = useState(false)
 
   const handleMutationError = useCallback(
     (error: any, fallback: string) => {
@@ -162,7 +165,7 @@ export function ProjectWorkbenchPage() {
     await Promise.all([load(), refreshAll()])
   }
 
-  const applyTemplate = (kind: 'fixture' | 'camels') => {
+  const applyTemplate = (kind: 'fixture' | 'camels' | 'variable_stars') => {
     if (!wb?.templates[kind]) return
     const next: Record<string, string> = {}
     for (const [k, v] of Object.entries(wb.templates[kind])) {
@@ -173,7 +176,9 @@ export function ProjectWorkbenchPage() {
       'info',
       kind === 'fixture'
         ? t(lang, '합성 검산 예시 템플릿을 불러왔습니다. 검토 후 제출하세요.', 'Loaded synthetic fixture template. Review before submitting.')
-        : t(lang, 'CAMELS-KR 개발 파일럿 템플릿을 불러왔습니다. 검토 후 제출하세요.', 'Loaded CAMELS-KR pilot template. Review before submitting.'),
+        : kind === 'variable_stars'
+          ? t(lang, '변광성 교차 서베이 파일럿 템플릿을 불러왔습니다. 검토 후 제출하세요.', 'Loaded variable-stars cross-survey pilot template. Review before submitting.')
+          : t(lang, 'CAMELS-KR 개발 파일럿 템플릿을 불러왔습니다. 검토 후 제출하세요.', 'Loaded CAMELS-KR pilot template. Review before submitting.'),
     )
   }
 
@@ -270,12 +275,14 @@ export function ProjectWorkbenchPage() {
 
   const handleRunReservedEvaluation = async (reservedSha256: string | null) => {
     if (!wb) return
+    const method = wb.reserved_evaluation_action?.method ?? 'camels-eval-reserved'
+    const isStars = method === 'variable-stars-eval-reserved'
     setBusy('run-reserved')
     try {
       const result = await runAnalysis(wb.project.id, {
         revision: wb.project.revision,
         actor,
-        method: 'camels-eval-reserved',
+        method,
         confirm_reserved_once: true,
         ...(reservedSha256 ? { reserved_sha256: reservedSha256 } : {}),
       })
@@ -283,25 +290,37 @@ export function ProjectWorkbenchPage() {
         notify(
           'error',
           result.evaluation.error ||
-            t(
-              lang,
-              '예비 유역 평가 실행이 실패했습니다. 기록된 오류를 확인하세요.',
-              'Reserved-basin evaluation failed. Inspect the recorded evaluation error.',
-            ),
+            (isStars
+              ? t(
+                  lang,
+                  '예비 표본 평가 실행이 실패했습니다. 기록된 오류를 확인하세요.',
+                  'Reserved-sample evaluation failed. Inspect the recorded evaluation error.',
+                )
+              : t(
+                  lang,
+                  '예비 유역 평가 실행이 실패했습니다. 기록된 오류를 확인하세요.',
+                  'Reserved-basin evaluation failed. Inspect the recorded evaluation error.',
+                )),
         )
       } else {
         notify(
           'success',
-          t(
-            lang,
-            '예비 유역 독립 평가가 완료되어 불변 저널에 기록되었습니다.',
-            'Reserved-basin holdout evaluation succeeded and was recorded in the immutable journal.',
-          ),
+          isStars
+            ? t(
+                lang,
+                '예비 표본 독립 평가가 완료되어 불변 저널에 기록되었습니다.',
+                'Reserved-sample holdout evaluation succeeded and was recorded in the immutable journal.',
+              )
+            : t(
+                lang,
+                '예비 유역 독립 평가가 완료되어 불변 저널에 기록되었습니다.',
+                'Reserved-basin holdout evaluation succeeded and was recorded in the immutable journal.',
+              ),
         )
       }
       await Promise.all([load(), refreshAll()])
     } catch (error: any) {
-      handleMutationError(error, 'Reserved-basin evaluation failed')
+      handleMutationError(error, 'Reserved evaluation failed')
     } finally {
       setBusy(null)
     }
@@ -315,7 +334,8 @@ export function ProjectWorkbenchPage() {
         revision: wb.project.revision,
         actor,
         role: wb.available_role.role,
-        local_model: useLocalLlama ? localAlias.trim() : null,
+        provider: suggestProvider,
+        local_model: suggestProvider !== 'mock' && localAlias.trim() ? localAlias.trim() : null,
         retry_of: wb.available_role.retry_of,
       })
       await afterMutation(t(lang, '모델 보조 제안이 기록되었습니다 (검증 전 제안).', 'Bounded role suggestion recorded (unverified).'))
@@ -895,6 +915,15 @@ export function ProjectWorkbenchPage() {
                         {t(lang, 'CAMELS-KR 파일럿 채우기', 'Fill CAMELS-KR Template')}
                       </button>
                     )}
+                    {wb.templates.variable_stars && (
+                      <button
+                        type="button"
+                        onClick={() => applyTemplate('variable_stars')}
+                        className="rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-1 text-[11px] font-semibold text-violet-800 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-200"
+                      >
+                        {t(lang, '변광성 파일럿 채우기', 'Fill Variable-Stars Template')}
+                      </button>
+                    )}
                   </div>
                 }
               >
@@ -1079,15 +1108,27 @@ export function ProjectWorkbenchPage() {
                           </div>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        disabled={!!busy}
-                        onClick={handleWriteExport}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        <span>{t(lang, '로컬 JSON 번들 저장', 'Write Local JSON Bundle')}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!!busy}
+                          onClick={handleWriteExport}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>{t(lang, '로컬 JSON 번들 저장', 'Write Local JSON Bundle')}</span>
+                        </button>
+                        {wb.export.can_export && exportKind === 'empirical_local_bundle' && (
+                          <button
+                            type="button"
+                            onClick={() => setManifestModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200"
+                          >
+                            <FileJson className="h-3.5 w-3.5" />
+                            <span>{t(lang, '공개 결과 명세 미리보기', 'Prepare Public Manifest Preview')}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                     {lastExport && (
                       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] dark:border-slate-800 dark:bg-slate-900">
@@ -1173,8 +1214,8 @@ export function ProjectWorkbenchPage() {
                       <input
                         type="radio"
                         name="provider"
-                        checked={!useLocalLlama}
-                        onChange={() => setUseLocalLlama(false)}
+                        checked={suggestProvider === 'mock'}
+                        onChange={() => setSuggestProvider('mock')}
                       />
                       <span>
                         Mock ({available_role.mock_model}) · <span className="text-slate-400">USD 0 / offline</span>
@@ -1184,16 +1225,31 @@ export function ProjectWorkbenchPage() {
                       <input
                         type="radio"
                         name="provider"
-                        checked={useLocalLlama}
-                        onChange={() => setUseLocalLlama(true)}
+                        checked={suggestProvider === 'llama.cpp'}
+                        onChange={() => setSuggestProvider('llama.cpp')}
                       />
                       <span>Local llama.cpp (127.0.0.1:8080)</span>
                     </label>
-                    {useLocalLlama && (
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="provider"
+                        checked={suggestProvider === 'openai_compat'}
+                        onChange={() => setSuggestProvider('openai_compat')}
+                      />
+                      <span className="min-w-0 break-all">
+                        OpenAI-compatible ({lab?.provider_settings?.endpoint_url ?? 'configured endpoint'})
+                      </span>
+                    </label>
+                    {suggestProvider !== 'mock' && (
                       <input
                         value={localAlias}
                         onChange={(e) => setLocalAlias(e.target.value)}
-                        placeholder={t(lang, '모델 별칭 (--alias) 입력…', 'Enter loaded model --alias…')}
+                        placeholder={
+                          suggestProvider === 'openai_compat' && lab?.provider_settings?.default_model
+                            ? `${t(lang, '기본 모델', 'Default')}: ${lab.provider_settings.default_model}`
+                            : t(lang, '모델 이름 / --alias 필수 입력…', 'Enter model name / --alias…')
+                        }
                         className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
                       />
                     )}
@@ -1204,7 +1260,13 @@ export function ProjectWorkbenchPage() {
                   ) : (
                     <button
                       type="button"
-                      disabled={!!busy || (useLocalLlama && !localAlias.trim())}
+                      disabled={
+                        !!busy ||
+                        (suggestProvider === 'llama.cpp' && !localAlias.trim()) ||
+                        (suggestProvider === 'openai_compat' &&
+                          !localAlias.trim() &&
+                          !lab?.provider_settings?.default_model)
+                      }
                       onClick={handleSuggest}
                       className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-violet-500 disabled:opacity-50"
                     >
@@ -1365,7 +1427,11 @@ export function ProjectWorkbenchPage() {
                                   REPRODUCTION_OUTCOME_LABEL[r.payload.outcome]?.[lang] ?? r.payload.outcome ?? ''
                                 }`
                               : r.kind === 'reserved_evaluation'
-                                ? `${t(lang, '예비 유역 평가', 'Reserved-Basin Evaluation')} · ${statusName(r.payload.status ?? 'recorded', lang)}`
+                                ? `${
+                                    r.payload.result?.method?.id === 'oal.variable_stars.phase_template'
+                                      ? t(lang, '예비 표본 평가', 'Reserved-Sample Evaluation')
+                                      : t(lang, '예비 유역 평가', 'Reserved-Basin Evaluation')
+                                  } · ${statusName(r.payload.status ?? 'recorded', lang)}`
                                 : r.kind}
                     </span>
                     <Badge tone={statusTone(r.standing)}>
@@ -1546,6 +1612,13 @@ export function ProjectWorkbenchPage() {
           </div>
         </form>
       </Modal>
+
+      {/* Portal P1 Public Result Manifest Preview Modal */}
+      <PublicManifestModal
+        open={manifestModalOpen}
+        onClose={() => setManifestModalOpen(false)}
+        wb={wb}
+      />
 
       {/* Immutable Record Inspector Drawer */}
       <RecordDrawer

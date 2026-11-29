@@ -141,12 +141,11 @@ export function AnalysisMetricsChart({
   const hasNegative = numericValues.some((v) => v < 0)
   const maxVal = Math.max(...numericValues, 0.0001)
   const maxAbs = Math.max(...numericValues.map((v) => Math.abs(v)), 0.0001)
-  const allErrorMetrics = metricPairs.every(([k]) =>
-    k
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .some((tok) => ['mae', 'rmse', 'mse', 'error', 'loss'].includes(tok)),
-  )
+  const allErrorMetrics = metricPairs.every(([k]) => {
+    const toks = k.toLowerCase().split(/[^a-z0-9]+/)
+    if (toks.some((tok) => ['improvement', 'correlation', 'count', 'excluded'].includes(tok))) return false
+    return toks.some((tok) => ['mae', 'rmse', 'mse', 'error', 'loss'].includes(tok))
+  })
   const monthlyMedians: (number | null)[] | undefined = result.training_monthly_medians ?? result.frozen_monthly_medians
   const pooledMedian: number | undefined = result.training_pooled_median ?? result.frozen_pooled_median
   const fallbackMonths: number[] = result.fallback_months ?? []
@@ -165,6 +164,14 @@ export function AnalysisMetricsChart({
             {units && <span>{t(lang, '단위', 'Units')}: {units}</span>}
             {result.paired_days !== undefined && (
               <span>· n = {result.paired_days} {t(lang, '일', 'days')}</span>
+            )}
+            {result.coverage?.scored_objects !== undefined && (
+              <span>
+                · n = {result.coverage.scored_objects} {t(lang, '천체', 'objects')}
+                {result.coverage.scored_observations !== undefined
+                  ? ` (${result.coverage.scored_observations} ${t(lang, '관측', 'obs')})`
+                  : ''}
+              </span>
             )}
             {result.row_count !== undefined && (
               <span>· n = {result.row_count} {t(lang, '행 (합성)', 'rows (synthetic)')}</span>
@@ -187,7 +194,14 @@ export function AnalysisMetricsChart({
                     {key.replace(/_/g, ' ').toUpperCase()}
                   </span>
                   <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                    {isNumeric ? value.toFixed(4) : String(value)} {units}
+                    {isNumeric
+                      ? key.endsWith('_count') || key === 'excluded_observations'
+                        ? value.toLocaleString()
+                        : value.toFixed(4)
+                      : value === null
+                        ? '—'
+                        : String(value)}{' '}
+                    {key.endsWith('_count') || key === 'excluded_observations' || key.includes('correlation') ? '' : units}
                   </span>
                 </div>
                 {hasNegative ? (

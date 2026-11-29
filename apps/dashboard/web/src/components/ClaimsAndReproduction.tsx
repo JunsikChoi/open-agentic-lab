@@ -123,7 +123,9 @@ function recordShortLabel(rec: LabRecord, lang: Lang): string {
         : rec.kind === 'reproduction_report'
           ? t(lang, '재현 보고서', 'reproduction')
           : rec.kind === 'reserved_evaluation'
-            ? t(lang, '예비 유역 평가', 'reserved eval')
+            ? rec.payload?.result?.method?.id === 'oal.variable_stars.phase_template'
+              ? t(lang, '예비 표본 평가', 'reserved eval')
+              : t(lang, '예비 유역 평가', 'reserved eval')
             : rec.kind
   return `r${rec.revision} · ${kind}`
 }
@@ -1005,6 +1007,10 @@ export function ReservedBasinEvaluationCard({
 
   if (!action && evaluations.length === 0) return null
 
+  const isVariableStars =
+    action?.method === 'variable-stars-eval-reserved' ||
+    (!action && evaluations.some((ev) => ev.method?.id === 'oal.variable_stars.phase_template'))
+
   const handleRun = async () => {
     if (!action?.eligible || !confirmed) return
     await onRunEvaluation(selectedSha || null)
@@ -1016,7 +1022,11 @@ export function ReservedBasinEvaluationCard({
       title={
         <span className="flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
           <Lock className="h-4 w-4" />
-          <span>{t(lang, '예비 유역 보류(Holdout) 평가', 'Reserved-Basin Holdout Evaluation')}</span>
+          <span>
+            {isVariableStars
+              ? t(lang, '예비 표본 보류(Holdout) 평가', 'Reserved-Sample Holdout Evaluation')
+              : t(lang, '예비 유역 보류(Holdout) 평가', 'Reserved-Basin Holdout Evaluation')}
+          </span>
         </span>
       }
       subtitle={
@@ -1024,11 +1034,17 @@ export function ReservedBasinEvaluationCard({
           ? lang === 'ko'
             ? action.label_ko
             : action.label_en
-          : t(
-              lang,
-              'G4 개발 표본에서 동결된 예측기를 미열람 예비 유역에 단 1회 평가합니다.',
-              'Scores the frozen G4 development predictors once against the separately prepared reserved gauge.',
-            )
+          : isVariableStars
+            ? t(
+                lang,
+                'G4 개발 표본에서 동결된 위상 템플릿 규칙을 미열람 예비 표본에 단 1회 평가합니다.',
+                'Applies the frozen G4 development decision rule once against the separately prepared reserved sample.',
+              )
+            : t(
+                lang,
+                'G4 개발 표본에서 동결된 예측기를 미열람 예비 유역에 단 1회 평가합니다.',
+                'Scores the frozen G4 development predictors once against the separately prepared reserved gauge.',
+              )
       }
       action={
         action ? (
@@ -1066,7 +1082,9 @@ export function ReservedBasinEvaluationCard({
                 <span>
                   {busy
                     ? t(lang, '평가 실행 중…', 'Evaluating…')
-                    : t(lang, '예비 유역 1회 평가 실행', 'Run Single Reserved Evaluation')}
+                    : isVariableStars
+                      ? t(lang, '예비 표본 1회 평가 실행', 'Run Single Reserved Evaluation')
+                      : t(lang, '예비 유역 1회 평가 실행', 'Run Single Reserved Evaluation')}
                 </span>
               </button>
             </div>
@@ -1074,7 +1092,9 @@ export function ReservedBasinEvaluationCard({
             {prepared.length > 1 && (
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                  {t(lang, '준비된 예비 유역 파일 선택 (SHA-256)', 'Select Prepared Reserved Gauge (SHA-256)')}
+                  {isVariableStars
+                    ? t(lang, '준비된 예비 표본 파일 선택 (SHA-256)', 'Select Prepared Reserved Sample (SHA-256)')
+                    : t(lang, '준비된 예비 유역 파일 선택 (SHA-256)', 'Select Prepared Reserved Gauge (SHA-256)')}
                 </label>
                 <select
                   value={selectedSha}
@@ -1092,7 +1112,12 @@ export function ReservedBasinEvaluationCard({
 
             {prepared.length === 1 && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>{t(lang, '준비된 예비 유역 다이제스트', 'Prepared reserved gauge')}:</span>
+                <span>
+                  {isVariableStars
+                    ? t(lang, '준비된 예비 표본 다이제스트', 'Prepared reserved sample')
+                    : t(lang, '준비된 예비 유역 다이제스트', 'Prepared reserved gauge')}
+                  :
+                </span>
                 <HashChip hash={prepared[0]} label="SHA-256" />
               </div>
             )}
@@ -1106,11 +1131,17 @@ export function ReservedBasinEvaluationCard({
                   className="mt-0.5 rounded border-amber-400"
                 />
                 <span>
-                  {t(
-                    lang,
-                    '승인된 G4 동결 예측기를 예비 유역 보류 데이터에 단 1회 평가함을 명시적으로 확인합니다 (성공 시 해당 프로젝트의 보류 평가는 소진됩니다).',
-                    'I explicitly confirm running the frozen G4 development predictors once on the reserved held-out basin (confirm_reserved_once; a succeeded run spends this project holdout).',
-                  )}
+                  {isVariableStars
+                    ? t(
+                        lang,
+                        '승인된 G4 동결 규칙을 예비 표본 보류 데이터에 단 1회 평가함을 명시적으로 확인합니다 (성공 시 해당 프로젝트의 보류 평가는 소진됩니다).',
+                        'I explicitly confirm running the frozen G4 development rule once on the reserved held-out sample (confirm_reserved_once; a succeeded run spends this project holdout).',
+                      )
+                    : t(
+                        lang,
+                        '승인된 G4 동결 예측기를 예비 유역 보류 데이터에 단 1회 평가함을 명시적으로 확인합니다 (성공 시 해당 프로젝트의 보류 평가는 소진됩니다).',
+                        'I explicitly confirm running the frozen G4 development predictors once on the reserved held-out basin (confirm_reserved_once; a succeeded run spends this project holdout).',
+                      )}
                 </span>
               </label>
             )}
@@ -1120,7 +1151,9 @@ export function ReservedBasinEvaluationCard({
         {evaluations.length > 0 && (
           <div className="space-y-2.5">
             <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-              {t(lang, `기록된 예비 유역 평가 (${evaluations.length})`, `Recorded Reserved Evaluations (${evaluations.length})`)}
+              {isVariableStars
+                ? t(lang, `기록된 예비 표본 평가 (${evaluations.length})`, `Recorded Reserved Evaluations (${evaluations.length})`)
+                : t(lang, `기록된 예비 유역 평가 (${evaluations.length})`, `Recorded Reserved Evaluations (${evaluations.length})`)}
             </div>
             <ul className="space-y-2.5">
               {evaluations.map((ev) => (
@@ -1145,6 +1178,11 @@ export function ReservedBasinEvaluationCard({
                         {ev.paired_days !== null && (
                           <span className="font-mono text-[11px] text-slate-500">
                             n = {ev.paired_days.toLocaleString()} {t(lang, '일', 'days')}
+                          </span>
+                        )}
+                        {ev.paired_days === null && typeof ev.coverage?.scored_objects === 'number' && (
+                          <span className="font-mono text-[11px] text-slate-500">
+                            n = {ev.coverage.scored_objects} {t(lang, '천체', 'objects')}
                           </span>
                         )}
                       </div>
@@ -1179,11 +1217,17 @@ export function ReservedBasinEvaluationCard({
                       <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
                         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                         <span>
-                          {t(
-                            lang,
-                            `동일 예비 유역 파일이 이 연구소의 다른 프로젝트 ${ev.lab_prior_uses.length}건에서 이미 평가되었습니다: ${ev.lab_prior_uses.map((u) => u.project_id).join(', ')}`,
-                            `Disclosed lab prior uses (${ev.lab_prior_uses.length}) of this reserved gauge in other projects: ${ev.lab_prior_uses.map((u) => u.project_id).join(', ')}`,
-                          )}
+                          {isVariableStars
+                            ? t(
+                                lang,
+                                `동일 예비 표본 파일이 이 연구소의 다른 프로젝트 ${ev.lab_prior_uses.length}건에서 이미 평가되었습니다: ${ev.lab_prior_uses.map((u) => u.project_id).join(', ')}`,
+                                `Disclosed lab prior uses (${ev.lab_prior_uses.length}) of this reserved sample in other projects: ${ev.lab_prior_uses.map((u) => u.project_id).join(', ')}`,
+                              )
+                            : t(
+                                lang,
+                                `동일 예비 유역 파일이 이 연구소의 다른 프로젝트 ${ev.lab_prior_uses.length}건에서 이미 평가되었습니다: ${ev.lab_prior_uses.map((u) => u.project_id).join(', ')}`,
+                                `Disclosed lab prior uses (${ev.lab_prior_uses.length}) of this reserved gauge in other projects: ${ev.lab_prior_uses.map((u) => u.project_id).join(', ')}`,
+                              )}
                         </span>
                       </div>
                     )}

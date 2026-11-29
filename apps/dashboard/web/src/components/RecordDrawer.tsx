@@ -109,7 +109,11 @@ export function RecordDrawer({
                           REPRODUCTION_OUTCOME_LABEL[payload.outcome]?.[lang] ?? payload.outcome ?? ''
                         }`
                       : record.kind === 'reserved_evaluation'
-                        ? `${t(lang, '예비 유역 보류 평가', 'Reserved-Basin Evaluation')} · ${statusName(payload.status ?? 'recorded', lang)}`
+                        ? `${
+                            payload.result?.method?.id === 'oal.variable_stars.phase_template'
+                              ? t(lang, '예비 표본 보류 평가', 'Reserved-Sample Evaluation')
+                              : t(lang, '예비 유역 보류 평가', 'Reserved-Basin Evaluation')
+                          } · ${statusName(payload.status ?? 'recorded', lang)}`
                         : record.kind}
             </h2>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">

@@ -27,6 +27,7 @@ export function CreateProjectModal({
     'environmental_monitoring',
     'energy_data',
   ]
+  const customIds = new Set((lab?.domain_registry?.custom ?? []).map((d) => d.id))
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -78,7 +79,7 @@ export function CreateProjectModal({
           >
             {domains.map((d) => (
               <option key={d} value={d}>
-                {domainName(d, lang)} ({d})
+                {domainName(d, lang, lab?.domain_registry)} ({d}){customIds.has(d) ? ` · ${t(lang, '사용자 분야', 'Custom')}` : ''}
               </option>
             ))}
           </select>

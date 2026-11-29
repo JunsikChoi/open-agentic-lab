@@ -24,7 +24,7 @@ const EDGE_LABELS: Record<string, { ko: string; en: string }> = {
   reviewed_by: { ko: '인간 심사', en: 'reviewed_by' },
   supports: { ko: '주장 근거', en: 'supports' },
   reproduces: { ko: '독립 재현', en: 'reproduces' },
-  evaluated_by: { ko: '예비 유역 평가', en: 'evaluated_by' },
+  evaluated_by: { ko: '예비 표본 평가', en: 'evaluated_by' },
   contradicts: { ko: '반박 근거', en: 'contradicts' },
   supersedes: { ko: '대체 이력', en: 'supersedes' },
   informs: { ko: '에이전트 참조', en: 'informs' },

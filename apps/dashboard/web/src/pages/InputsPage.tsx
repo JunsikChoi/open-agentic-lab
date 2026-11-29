@@ -1,14 +1,16 @@
 import { Link } from 'react-router-dom'
-import { Database, ExternalLink, FileSpreadsheet } from 'lucide-react'
+import { Database, ExternalLink, FileSpreadsheet, Lock, Sparkles } from 'lucide-react'
 import { useLab } from '../context/LabContext'
-import { domainName, statusName, t } from '../i18n'
+import { domainName, safeHttpsUrl, statusName, t } from '../i18n'
 import { CoverageBars } from '../components/Charts'
 import { Badge, EmptyState, HashChip, Panel, statusTone } from '../components/ui'
 
 export function InputsPage() {
-  const { lang, workspace } = useLab()
+  const { lang, lab, workspace } = useLab()
   const inputs = workspace?.inputs ?? []
   const manifests = workspace?.manifests ?? []
+  const starsDev = lab?.variable_stars_prepared?.development ?? []
+  const starsRes = lab?.variable_stars_prepared?.reserved ?? []
 
   return (
     <div className="space-y-6">
@@ -28,7 +30,7 @@ export function InputsPage() {
         </p>
       </div>
 
-      {/* Registered Local Source Adapters */}
+      {/* Registered Local Source Adapters (CAMELS-KR etc.) */}
       <div className="space-y-4">
         {inputs.map((item) => (
           <Panel
@@ -38,20 +40,22 @@ export function InputsPage() {
                 <Database className="h-4 w-4 text-emerald-500" />
                 <span>{item.title[lang]}</span>
                 <Badge tone={statusTone(item.state)}>{statusName(item.state, lang)}</Badge>
-                <Badge tone="neutral">{domainName(item.domain, lang)}</Badge>
+                <Badge tone="neutral">{domainName(item.domain, lang, lab?.domain_registry)}</Badge>
               </div>
             }
             subtitle={item.source_title}
             action={
-              <a
-                href={item.source_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:border-slate-700 dark:text-blue-400 dark:hover:bg-blue-950/40"
-              >
-                <span>{t(lang, '공식 데이터 출처', 'Official Source')}</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
+              safeHttpsUrl(item.source_url) ? (
+                <a
+                  href={safeHttpsUrl(item.source_url)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:border-slate-700 dark:text-blue-400 dark:hover:bg-blue-950/40"
+                >
+                  <span>{t(lang, '공식 데이터 출처', 'Official Source')}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              ) : undefined
             }
           >
             <div className="grid gap-5 lg:grid-cols-12">
@@ -113,6 +117,82 @@ export function InputsPage() {
             </div>
           </Panel>
         ))}
+
+        {/* Variable-Stars 2nd Empirical Pilot Prepared Inputs */}
+        <Panel
+          title={
+            <div className="flex flex-wrap items-center gap-2">
+              <Sparkles className="h-4 w-4 text-violet-500" />
+              <span>{t(lang, '변광성 교차 서베이 파일럿 입력 (2nd Empirical Pilot)', 'Variable-Stars Cross-Survey Pilot Inputs (2nd Empirical Pilot)')}</span>
+              <Badge tone={starsDev.length > 0 ? 'verified' : 'neutral'}>
+                {starsDev.length > 0
+                  ? t(lang, `개발 표본 ${starsDev.length}건 준비됨`, `${starsDev.length} dev prepared`)
+                  : t(lang, '준비 전', 'Not Prepared')}
+              </Badge>
+              <Badge tone="neutral">{domainName('observational_astronomy', lang, lab?.domain_registry)}</Badge>
+            </div>
+          }
+          subtitle={t(
+            lang,
+            'ASAS-SN / ZTF 등 교차 서베이 변광성 광도곡선 CSV의 개발 표본 및 보류 예비 표본 SHA-256 준비 현황입니다.',
+            'Prepared development and locked reserved-sample light-curve CSV SHA-256 digests for cross-survey variable-star phase-template studies.',
+          )}
+        >
+          <div className="grid gap-4 md:grid-cols-2">
+            {/* Development Samples */}
+            <div className="min-w-0 space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  {t(lang, '개발 표본 (Development Sample)', 'Development Samples')}
+                </span>
+                <Badge tone={starsDev.length > 0 ? 'verified' : 'neutral'}>{starsDev.length}</Badge>
+              </div>
+              {starsDev.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t(lang, '준비된 변광성 개발 표본 CSV가 없습니다.', 'No prepared variable-star development CSVs yet.')}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {starsDev.map((sha) => (
+                    <HashChip key={sha} hash={sha} label="DEV" />
+                  ))}
+                </div>
+              )}
+              <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+                <div className="break-all">python3 -m apps.cli stars-prepare --input &lt;dev_lightcurves.csv&gt;</div>
+              </div>
+            </div>
+
+            {/* Reserved Holdout Samples */}
+            <div className="min-w-0 space-y-2.5 rounded-xl border border-amber-200/80 bg-amber-50/40 p-4 dark:border-amber-900/60 dark:bg-amber-950/20">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                  <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>{t(lang, '예비 보류 표본 (Reserved Holdout)', 'Reserved Holdout Samples')}</span>
+                </span>
+                <Badge tone={starsRes.length > 0 ? 'attention' : 'neutral'}>{starsRes.length}</Badge>
+              </div>
+              {starsRes.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t(
+                    lang,
+                    '예비 보류 표본은 개발 완료 후 1회 한정 평가(variable-stars-eval-reserved)를 위해 별도로 준비합니다.',
+                    'Prepare a separate held-out sample for single-use reserved evaluation (variable-stars-eval-reserved) after G4 acceptance.',
+                  )}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {starsRes.map((sha) => (
+                    <HashChip key={sha} hash={sha} label="RESERVED" />
+                  ))}
+                </div>
+              )}
+              <div className="rounded-lg border border-amber-200/80 bg-white px-2.5 py-2 font-mono text-[11px] text-slate-600 dark:border-amber-900/60 dark:bg-slate-950 dark:text-slate-300">
+                <div className="break-all">python3 -m apps.cli stars-prepare-reserved --input &lt;reserved_lightcurves.csv&gt;</div>
+              </div>
+            </div>
+          </div>
+        </Panel>
       </div>
 
       {/* Submitted Project Manifests */}
