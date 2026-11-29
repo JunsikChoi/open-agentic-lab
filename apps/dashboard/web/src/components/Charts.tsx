@@ -128,12 +128,27 @@ export function AnalysisMetricsChart({
       ? result.manifest.units
       : typeof result.manifest?.units?.observed === 'string'
         ? result.manifest.units.observed
-        : ''
+        : typeof result.reserved_dataset?.units === 'string'
+          ? result.reserved_dataset.units
+          : typeof result.reserved_dataset?.units?.observed === 'string'
+            ? result.reserved_dataset.units.observed
+            : ''
 
   const metricPairs = Object.entries(metrics)
-  const maxVal = Math.max(...metricPairs.map(([, v]) => v), 0.001)
-  const monthlyMedians: (number | null)[] | undefined = result.training_monthly_medians
-  const pooledMedian: number | undefined = result.training_pooled_median
+  const numericValues = metricPairs
+    .map(([, v]) => v)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+  const hasNegative = numericValues.some((v) => v < 0)
+  const maxVal = Math.max(...numericValues, 0.0001)
+  const maxAbs = Math.max(...numericValues.map((v) => Math.abs(v)), 0.0001)
+  const allErrorMetrics = metricPairs.every(([k]) =>
+    k
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .some((tok) => ['mae', 'rmse', 'mse', 'error', 'loss'].includes(tok)),
+  )
+  const monthlyMedians: (number | null)[] | undefined = result.training_monthly_medians ?? result.frozen_monthly_medians
+  const pooledMedian: number | undefined = result.training_pooled_median ?? result.frozen_pooled_median
   const fallbackMonths: number[] = result.fallback_months ?? []
 
   return (
@@ -142,7 +157,9 @@ export function AnalysisMetricsChart({
       <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-            {t(lang, '오차 지표 비교 (낮을수록 유리)', 'Error Metric Comparison (Lower is Better)')}
+            {allErrorMetrics
+              ? t(lang, '오차 지표 비교 (낮을수록 유리)', 'Error Metric Comparison (Lower is Better)')
+              : t(lang, '측정 지표 비교', 'Measured Metric Comparison')}
           </div>
           <div className="flex items-center gap-2 font-mono text-[11px] text-slate-500">
             {units && <span>{t(lang, '단위', 'Units')}: {units}</span>}
@@ -156,8 +173,13 @@ export function AnalysisMetricsChart({
         </div>
         <div className="space-y-3">
           {metricPairs.map(([key, value], idx) => {
-            const pct = Math.max(4, Math.round((value / maxVal) * 100))
+            const isNumeric = typeof value === 'number' && Number.isFinite(value)
             const isBaseline = key.includes('baseline') || key.includes('pooled')
+            const barColor = isBaseline
+              ? 'bg-slate-500 dark:bg-slate-400'
+              : idx === 0
+                ? 'bg-blue-600 dark:bg-blue-400'
+                : 'bg-emerald-600 dark:bg-emerald-400'
             return (
               <div key={key} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
@@ -165,21 +187,33 @@ export function AnalysisMetricsChart({
                     {key.replace(/_/g, ' ').toUpperCase()}
                   </span>
                   <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                    {typeof value === 'number' ? value.toFixed(4) : String(value)} {units}
+                    {isNumeric ? value.toFixed(4) : String(value)} {units}
                   </span>
                 </div>
-                <div className="h-3 w-full overflow-hidden rounded-md bg-slate-200/80 dark:bg-slate-800">
-                  <div
-                    className={`h-full rounded-md ${
-                      isBaseline
-                        ? 'bg-slate-500 dark:bg-slate-400'
-                        : idx === 0
-                          ? 'bg-blue-600 dark:bg-blue-400'
-                          : 'bg-emerald-600 dark:bg-emerald-400'
-                    }`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
+                {hasNegative ? (
+                  <div className="relative h-3 w-full overflow-hidden rounded-md bg-slate-200/80 dark:bg-slate-800">
+                    <div className="absolute inset-y-0 left-1/2 w-px bg-slate-400 dark:bg-slate-500" />
+                    {isNumeric && value !== 0 && (
+                      <div
+                        className={`absolute inset-y-0 rounded-sm ${value < 0 ? 'bg-rose-500 dark:bg-rose-400' : barColor}`}
+                        style={
+                          value < 0
+                            ? { right: '50%', width: `${Math.min(50, (Math.abs(value) / maxAbs) * 50)}%` }
+                            : { left: '50%', width: `${Math.min(50, (value / maxAbs) * 50)}%` }
+                        }
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <div className="h-3 w-full overflow-hidden rounded-md bg-slate-200/80 dark:bg-slate-800">
+                    {isNumeric && value > 0 && (
+                      <div
+                        className={`h-full rounded-md ${barColor}`}
+                        style={{ width: `${Math.min(100, (value / maxVal) * 100)}%` }}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             )
           })}
@@ -290,6 +324,270 @@ export function AnalysisMetricsChart({
               </div>
             )
           })()}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export interface ComparableRunSeries {
+  id: string
+  revision: number
+  label: string
+  metrics: Record<string, number>
+  units: string
+  sampleSize: string | null
+  evidenceClass: string | null
+  status: string
+}
+
+const COMPARE_PALETTE = [
+  '#2563eb', // blue-600
+  '#10b981', // emerald-500
+  '#8b5cf6', // violet-500
+  '#f59e0b', // amber-500
+  '#06b6d4', // cyan-500
+  '#ec4899', // pink-500
+]
+
+export function RunComparisonChart({
+  runs,
+  lang,
+}: {
+  runs: ComparableRunSeries[]
+  lang: Lang
+}) {
+  const metricKeys = Array.from(
+    new Set(runs.flatMap((r) => Object.keys(r.metrics).filter((k) => typeof r.metrics[k] === 'number'))),
+  )
+  if (runs.length === 0 || metricKeys.length === 0) return null
+
+  const hasDemo = runs.some((r) => r.evidenceClass === 'demo')
+  const distinctUnits = Array.from(new Set(runs.map((r) => r.units).filter(Boolean)))
+  const unitText = distinctUnits.length === 1 ? distinctUnits[0] : distinctUnits.join(' / ')
+
+  const allValues = runs.flatMap((r) =>
+    metricKeys.map((k) => r.metrics[k]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v)),
+  )
+  const rawMin = Math.min(0, ...allValues)
+  const rawMax = Math.max(0, ...allValues)
+  const hasNegative = rawMin < 0
+  const maxBound = rawMax > 0 ? rawMax * 1.18 : hasNegative ? 0 : 1
+  const minBound = hasNegative ? rawMin * 1.18 : 0
+  const range = Math.max(maxBound - minBound, 0.0001)
+
+  const padLeft = 56
+  const padRight = 20
+  const padTop = 26
+  const padBottom = hasNegative ? 56 : 46
+  const plotH = 180
+  const barW = runs.length <= 2 ? 36 : runs.length === 3 ? 28 : 22
+  const innerGap = 6
+  const groupW = runs.length * barW + Math.max(0, runs.length - 1) * innerGap
+  const groupGap = 44
+  const plotW = Math.max(420, metricKeys.length * (groupW + groupGap) + groupGap)
+  const svgW = padLeft + plotW + padRight
+  const svgH = padTop + plotH + padBottom
+  const valueToY = (v: number) => padTop + ((maxBound - v) / range) * plotH
+  const zeroY = valueToY(0)
+  const tickValues = [0, 0.25, 0.5, 0.75, 1].map((frac) => minBound + (maxBound - minBound) * frac)
+  const fmtTick = (val: number) => {
+    const abs = Math.abs(val)
+    if (abs >= 100) return val.toFixed(1)
+    if (abs >= 1) return val.toFixed(2)
+    return val.toFixed(3)
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/60">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+            {t(lang, '선택 실행 간 측정 지표 나란히 비교 (0 기준선)', 'Side-by-Side Run Metric Comparison (Zero Baseline)')}
+          </div>
+          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            {unitText
+              ? `${t(lang, '축 단위', 'Axis units')}: ${unitText}`
+              : t(lang, '축 단위: 각 실행 명세 참조', 'Axis units: see run manifest')}
+            {' · '}
+            {t(lang, `비교 대상 ${runs.length}건`, `${runs.length} runs compared`)}
+          </div>
+        </div>
+        {hasDemo && (
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-300 bg-cyan-50 px-2.5 py-1 text-[11px] font-bold tracking-wide text-cyan-900 dark:border-cyan-700 dark:bg-cyan-950/70 dark:text-cyan-200">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>SYNTHETIC DEMO</span>
+          </span>
+        )}
+      </div>
+
+      {/* Legend */}
+      <div className="flex flex-wrap items-center gap-3 text-[11px]">
+        {runs.map((run, idx) => (
+          <div
+            key={run.id}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200/80 bg-slate-50/70 px-2 py-1 dark:border-slate-800 dark:bg-slate-950/50"
+          >
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-xs"
+              style={{ backgroundColor: COMPARE_PALETTE[idx % COMPARE_PALETTE.length] }}
+            />
+            <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">r{run.revision}</span>
+            <span className="text-slate-600 dark:text-slate-300">{run.label}</span>
+            {run.sampleSize && (
+              <span className="font-mono text-[10px] text-slate-400">({run.sampleSize})</span>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Grouped SVG Bar Chart */}
+      <div className="overflow-x-auto">
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          className="h-60 w-full min-w-[480px]"
+          role="img"
+          aria-label={t(
+            lang,
+            `${runs.length}개 분석 실행의 측정 지표 비교 막대 차트`,
+            `Grouped bar chart comparing metrics across ${runs.length} analysis runs`,
+          )}
+        >
+          {/* Y-axis gridlines & labels (strictly 0-anchored) */}
+          {tickValues.map((val, tIdx) => {
+            const y = valueToY(val)
+            const isZero = Math.abs(val) < 1e-9
+            return (
+              <g key={tIdx}>
+                <line
+                  x1={padLeft}
+                  x2={svgW - padRight}
+                  y1={y}
+                  y2={y}
+                  className={isZero ? 'stroke-slate-300 dark:stroke-slate-700' : 'stroke-slate-200/80 dark:stroke-slate-800'}
+                  strokeWidth={isZero ? 1.2 : 1}
+                  strokeDasharray={isZero ? undefined : '3 3'}
+                />
+                <text
+                  x={padLeft - 8}
+                  y={y + 3}
+                  textAnchor="end"
+                  className="fill-slate-500 font-mono text-[10px] dark:fill-slate-400"
+                >
+                  {fmtTick(val)}
+                </text>
+              </g>
+            )
+          })}
+          {hasNegative && (
+            <line
+              x1={padLeft}
+              x2={svgW - padRight}
+              y1={zeroY}
+              y2={zeroY}
+              className="stroke-slate-400 dark:stroke-slate-600"
+              strokeWidth={1.3}
+            />
+          )}
+
+          {/* Y-axis unit caption */}
+          {unitText && (
+            <text
+              x={padLeft}
+              y={13}
+              className="fill-slate-500 font-mono text-[10px] font-semibold dark:fill-slate-400"
+            >
+              {unitText}
+            </text>
+          )}
+
+          {/* Metric Groups */}
+          {metricKeys.map((metric, gIdx) => {
+            const groupX = padLeft + groupGap * 0.6 + gIdx * (groupW + groupGap)
+            const metricLabel = metric.replace(/_/g, ' ').toUpperCase()
+            return (
+              <g key={metric}>
+                {runs.map((run, rIdx) => {
+                  const val = run.metrics[metric]
+                  const x = groupX + rIdx * (barW + innerGap)
+                  if (typeof val !== 'number' || !Number.isFinite(val)) {
+                    return (
+                      <text
+                        key={run.id}
+                        x={x + barW / 2}
+                        y={zeroY - 6}
+                        textAnchor="middle"
+                        className="fill-slate-400 font-mono text-[9px]"
+                      >
+                        —
+                      </text>
+                    )
+                  }
+                  const fill = COMPARE_PALETTE[rIdx % COMPARE_PALETTE.length]
+                  if (val === 0) {
+                    return (
+                      <g key={run.id}>
+                        <line x1={x} x2={x + barW} y1={zeroY} y2={zeroY} stroke={fill} strokeWidth={2}>
+                          <title>{`r${run.revision} · ${metricLabel}: 0.0000 ${run.units}`}</title>
+                        </line>
+                        <text
+                          x={x + barW / 2}
+                          y={Math.max(padTop + 10, zeroY - 5)}
+                          textAnchor="middle"
+                          className="fill-slate-700 font-mono text-[9px] font-semibold dark:fill-slate-200"
+                        >
+                          0.000
+                        </text>
+                      </g>
+                    )
+                  }
+                  const valY = valueToY(val)
+                  const isNeg = val < 0
+                  const y = isNeg ? zeroY : valY
+                  const barH = Math.max(1.5, Math.abs(valY - zeroY))
+                  const labelY = isNeg
+                    ? Math.min(padTop + plotH + 10, y + barH + 10)
+                    : Math.max(padTop + 10, y - 5)
+                  return (
+                    <g key={run.id}>
+                      <rect x={x} y={y} width={barW} height={barH} rx={3} fill={fill} fillOpacity={0.9}>
+                        <title>{`r${run.revision} · ${metricLabel}: ${val.toFixed(4)} ${run.units}`}</title>
+                      </rect>
+                      <text
+                        x={x + barW / 2}
+                        y={labelY}
+                        textAnchor="middle"
+                        className="fill-slate-700 font-mono text-[9px] font-semibold dark:fill-slate-200"
+                      >
+                        {Math.abs(val) >= 100 ? val.toFixed(1) : val.toFixed(3)}
+                      </text>
+                    </g>
+                  )
+                })}
+                <text
+                  x={groupX + groupW / 2}
+                  y={padTop + plotH + (hasNegative ? 30 : 20)}
+                  textAnchor="middle"
+                  className="fill-slate-700 text-[10px] font-semibold dark:fill-slate-300"
+                >
+                  {metricLabel.length > 22 ? `${metricLabel.slice(0, 21)}…` : metricLabel}
+                </text>
+              </g>
+            )
+          })}
+        </svg>
+      </div>
+
+      {hasDemo && (
+        <div className="flex items-start gap-2 rounded-lg border border-cyan-300/90 bg-cyan-50/80 px-3 py-2 text-[11px] font-medium text-cyan-900 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            {t(
+              lang,
+              'SYNTHETIC DEMO 경고: 비교 대상 중 하나 이상이 합성 검산 데이터(demo) 실행입니다. 이 수치는 소프트웨어 검증용이며 실증 과학 결과로 해석할 수 없습니다.',
+              'SYNTHETIC DEMO WARNING: One or more compared runs used synthetic fixture (demo) data. Values verify software workflow only and are not empirical scientific evidence.',
+            )}
+          </span>
         </div>
       )}
     </div>

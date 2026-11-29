@@ -9,6 +9,7 @@ import {
   Download,
   FileText,
   GitBranch,
+  GitCompare,
   History,
   Play,
   RotateCcw,
@@ -17,11 +18,13 @@ import {
   Wrench,
 } from 'lucide-react'
 import {
+  ApiError,
   approveLocalExport,
   decideGate,
   exportLocalBundle,
   fetchProjectWorkbench,
   invokeRoleSuggestion,
+  recordReproduction,
   reviseStage,
   runAnalysis,
   submitStageArtifact,
@@ -29,9 +32,11 @@ import {
 import { useLab } from '../context/LabContext'
 import {
   domainName,
+  EXPORT_KIND_LABEL,
   fieldName,
   formatDateTime,
   OUTCOMES_LABEL,
+  REPRODUCTION_OUTCOME_LABEL,
   roleName,
   STANDINGS_LABEL,
   stageName,
@@ -39,11 +44,19 @@ import {
   statusName,
   t,
 } from '../i18n'
-import type { ProjectWorkbench } from '../types'
+import type { ProjectWorkbench, ReproductionOutcome, ReproductionReport, StructuredClaim } from '../types'
 import { AnalysisMetricsChart } from '../components/Charts'
+import {
+  ClaimEvidenceTable,
+  IndependentReproductionCard,
+  ReservedBasinEvaluationCard,
+  StructuredClaimsEditor,
+  validateStructuredClaims,
+} from '../components/ClaimsAndReproduction'
 import { ProvenanceGraph } from '../components/ProvenanceGraph'
 import { RecordDrawer } from '../components/RecordDrawer'
-import { Badge, EmptyState, HashChip, Modal, Panel, statusTone } from '../components/ui'
+import { RunComparePanel } from '../components/RunComparePanel'
+import { Badge, ConflictBanner, EmptyState, HashChip, Modal, Panel, statusTone } from '../components/ui'
 
 const STAGE_FIELDS: Record<string, string[]> = {
   literature: ['citation', 'location', 'source_version', 'limitations'],
@@ -60,7 +73,7 @@ const STAGE_FIELDS: Record<string, string[]> = {
   review: ['findings', 'independence', 'conflicts', 'limitations'],
 }
 
-const LONG_FIELDS = new Set(['draft', 'limitations', 'hypothesis', 'falsifier', 'alternative', 'evaluation', 'partition', 'quality_limits', 'checks', 'findings', 'claim'])
+const LONG_FIELDS = new Set(['draft', 'limitations', 'ai_disclosure', 'hypothesis', 'falsifier', 'alternative', 'evaluation', 'partition', 'quality_limits', 'checks', 'findings', 'claim'])
 
 export function ProjectWorkbenchPage() {
   const { projectId } = useParams<{ projectId: string }>()
@@ -68,12 +81,15 @@ export function ProjectWorkbenchPage() {
   const [wb, setWb] = useState<ProjectWorkbench | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
-  const [tab, setTab] = useState<'workbench' | 'graph' | 'timeline' | 'manuscript'>('workbench')
+  const [conflictMsg, setConflictMsg] = useState<string | null>(null)
+  const [reloadingConflict, setReloadingConflict] = useState(false)
+  const [tab, setTab] = useState<'workbench' | 'compare' | 'graph' | 'timeline' | 'manuscript'>('workbench')
   const [recordFilter, setRecordFilter] = useState<'all' | 'artifacts' | 'runs' | 'decisions'>('all')
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
 
   // Stage submission form state
   const [formState, setFormState] = useState<Record<string, string>>({})
+  const [structuredClaims, setStructuredClaims] = useState<StructuredClaim[]>([])
   const [busy, setBusy] = useState<string | null>(null)
 
   // Gate decision state
@@ -93,7 +109,17 @@ export function ProjectWorkbenchPage() {
   // Export approval state
   const [exportReason, setExportReason] = useState('')
   const [rightsChecked, setRightsChecked] = useState(false)
-  const [lastExport, setLastExport] = useState<{ path: string; sha256: string; bytes: number } | null>(null)
+  const [lastExport, setLastExport] = useState<{ path: string; sha256: string; bytes: number; kind?: string } | null>(null)
+
+  const handleMutationError = useCallback(
+    (error: any, fallback: string) => {
+      if (error instanceof ApiError && error.status === 409) {
+        setConflictMsg(error.message)
+      }
+      notify('error', error?.message ?? fallback)
+    },
+    [notify],
+  )
 
   const load = useCallback(async () => {
     if (!projectId) return
@@ -101,6 +127,7 @@ export function ProjectWorkbenchPage() {
       setErr(null)
       const data = await fetchProjectWorkbench(projectId)
       setWb(data)
+      setConflictMsg(null)
       // Pre-populate empty form fields for active stage without overwriting user edits unless stage changed
       const fields = STAGE_FIELDS[data.project.stage]
       if (fields) {
@@ -112,6 +139,11 @@ export function ProjectWorkbenchPage() {
           initial[f] = existingContent?.[f] !== undefined ? String(existingContent[f]) : ''
         }
         setFormState(initial)
+        if (data.project.stage === 'manuscript' && Array.isArray(existingContent?.claims)) {
+          setStructuredClaims(existingContent.claims)
+        } else {
+          setStructuredClaims([])
+        }
       }
     } catch (e: any) {
       setErr(e?.message ?? 'Could not load project workbench.')
@@ -148,11 +180,29 @@ export function ProjectWorkbenchPage() {
   const handleSubmitArtifact = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!wb) return
+    if (wb.project.stage === 'manuscript' && structuredClaims.length > 0) {
+      const validationErr = validateStructuredClaims(structuredClaims, lang)
+      if (validationErr) {
+        notify('error', validationErr)
+        return
+      }
+    }
     setBusy('submit')
     try {
       const content: Record<string, any> = {}
       for (const [k, v] of Object.entries(formState)) {
         content[k] = v
+      }
+      if (wb.project.stage === 'manuscript' && structuredClaims.length > 0) {
+        content.claims = structuredClaims.map((c) => ({
+          id: c.id.trim(),
+          text: c.text.trim(),
+          claim_type: c.claim_type ?? 'descriptive',
+          evidence_ids: c.evidence_ids,
+          counter_evidence_ids: c.counter_evidence_ids,
+          status: c.status ?? 'supported',
+          limitations: (c.limitations ?? '').trim(),
+        }))
       }
       await submitStageArtifact(wb.project.id, {
         revision: wb.project.revision,
@@ -161,7 +211,7 @@ export function ProjectWorkbenchPage() {
       })
       await afterMutation(t(lang, '단계 산출물이 제출되었습니다. 이제 인간 게이트 검토를 진행하세요.', 'Stage artifact submitted for human gate review.'))
     } catch (error: any) {
-      notify('error', error?.message ?? 'Submission failed')
+      handleMutationError(error, 'Submission failed')
     } finally {
       setBusy(null)
     }
@@ -190,13 +240,13 @@ export function ProjectWorkbenchPage() {
           : t(lang, '게이트 결정이 기록되었습니다.', 'Gate decision recorded.'),
       )
     } catch (error: any) {
-      notify('error', error?.message ?? 'Gate decision failed')
+      handleMutationError(error, 'Gate decision failed')
     } finally {
       setBusy(null)
     }
   }
 
-  const handleRunAnalysis = async (method: 'fixture' | 'camels-run') => {
+  const handleRunAnalysis = async (method: string) => {
     if (!wb) return
     setBusy(`run-${method}`)
     try {
@@ -212,7 +262,46 @@ export function ProjectWorkbenchPage() {
       }
       await Promise.all([load(), refreshAll()])
     } catch (error: any) {
-      notify('error', error?.message ?? 'Analysis execution failed')
+      handleMutationError(error, 'Analysis execution failed')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleRunReservedEvaluation = async (reservedSha256: string | null) => {
+    if (!wb) return
+    setBusy('run-reserved')
+    try {
+      const result = await runAnalysis(wb.project.id, {
+        revision: wb.project.revision,
+        actor,
+        method: 'camels-eval-reserved',
+        confirm_reserved_once: true,
+        ...(reservedSha256 ? { reserved_sha256: reservedSha256 } : {}),
+      })
+      if (result.evaluation?.status === 'failed') {
+        notify(
+          'error',
+          result.evaluation.error ||
+            t(
+              lang,
+              '예비 유역 평가 실행이 실패했습니다. 기록된 오류를 확인하세요.',
+              'Reserved-basin evaluation failed. Inspect the recorded evaluation error.',
+            ),
+        )
+      } else {
+        notify(
+          'success',
+          t(
+            lang,
+            '예비 유역 독립 평가가 완료되어 불변 저널에 기록되었습니다.',
+            'Reserved-basin holdout evaluation succeeded and was recorded in the immutable journal.',
+          ),
+        )
+      }
+      await Promise.all([load(), refreshAll()])
+    } catch (error: any) {
+      handleMutationError(error, 'Reserved-basin evaluation failed')
     } finally {
       setBusy(null)
     }
@@ -231,7 +320,7 @@ export function ProjectWorkbenchPage() {
       })
       await afterMutation(t(lang, '모델 보조 제안이 기록되었습니다 (검증 전 제안).', 'Bounded role suggestion recorded (unverified).'))
     } catch (error: any) {
-      notify('error', error?.message ?? 'Role suggestion failed')
+      handleMutationError(error, 'Role suggestion failed')
     } finally {
       setBusy(null)
     }
@@ -254,7 +343,7 @@ export function ProjectWorkbenchPage() {
       setReviseQuestion('')
       await afterMutation(t(lang, '선택한 단계가 재개되었습니다. 이후 단계 승인은 자동으로 과거 이력이 됩니다.', 'Stage reopened. Downstream approvals are preserved as historical records.'))
     } catch (error: any) {
-      notify('error', error?.message ?? 'Revise failed')
+      handleMutationError(error, 'Revise failed')
     } finally {
       setBusy(null)
     }
@@ -275,7 +364,7 @@ export function ProjectWorkbenchPage() {
       setRightsChecked(false)
       await afterMutation(t(lang, '로컬 내보내기가 승인되었습니다.', 'Local export authorized for this revision.'))
     } catch (error: any) {
-      notify('error', error?.message ?? 'Export approval failed')
+      handleMutationError(error, 'Export approval failed')
     } finally {
       setBusy(null)
     }
@@ -289,10 +378,44 @@ export function ProjectWorkbenchPage() {
       setLastExport(saved)
       notify('success', t(lang, '검증된 로컬 JSON 번들이 저장되었습니다.', 'Verified local JSON bundle written to private exports.'))
     } catch (error: any) {
-      notify('error', error?.message ?? 'Bundle export failed')
+      handleMutationError(error, 'Bundle export failed')
     } finally {
       setBusy(null)
     }
+  }
+
+  const handleRecordReproduction = async (report: {
+    reproducer: string
+    analysis_record_id: string
+    method_sha256: string
+    dataset_sha256: string
+    independent_data: boolean
+    outcome: ReproductionOutcome
+    metrics: Record<string, number>
+    notes: string
+  }): Promise<boolean> => {
+    if (!wb) return false
+    setBusy('reproduction')
+    try {
+      await recordReproduction(wb.project.id, {
+        revision: wb.project.revision,
+        actor,
+        report,
+      })
+      await afterMutation(t(lang, '독립 재현 보고서가 불변 저널에 기록되었습니다.', 'Independent reproduction report recorded in the immutable journal.'))
+      return true
+    } catch (error: any) {
+      handleMutationError(error, 'Failed to record reproduction report')
+      return false
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleReloadConflict = async () => {
+    setReloadingConflict(true)
+    await Promise.all([load(), refreshAll()])
+    setReloadingConflict(false)
   }
 
   if (loading) {
@@ -317,14 +440,75 @@ export function ProjectWorkbenchPage() {
   const { project, evidence, accounting, stages, records, graph, available_role } = wb
   const selectedRecord = records.find((r) => r.id === selectedRecordId) ?? null
   const activeStageRecord = records.find((r) => r.id === wb.active_by_stage[project.stage]) ?? null
+  const succeededAnalysisRuns = [...records].reverse().filter((r) => r.kind === 'run' && r.payload?.status === 'succeeded')
   const latestAnalysisRun = [...records].reverse().find((r) => r.kind === 'run')
+  const acceptedAnalysisRunId = wb.accepted_by_stage['analysis']
+  const defaultAnalysisRunId =
+    (acceptedAnalysisRunId && succeededAnalysisRuns.some((r) => r.id === acceptedAnalysisRunId)
+      ? acceptedAnalysisRunId
+      : succeededAnalysisRuns[0]?.id) ?? ''
+  const latestDataManifest = records.find((r) => r.id === wb.active_by_stage['data'])
   const latestManuscript = records.find((r) => r.id === wb.active_by_stage['manuscript'])
   const recentSuggestions = [...records].reverse().filter((r) => r.kind === 'provider_run' || r.kind === 'provider_reservation')
+  const allComparableRuns = records.filter((r) => ['run', 'reserved_evaluation', 'provider_run', 'provider_reservation'].includes(r.kind))
+  const isL3 = evidence.level === 'L3' || evidence.code === 'L3_reproduced'
+
+  // S1 contract: use wb.claims directly when present; render legacy null fields truthfully as null
+  const resolvedClaims: StructuredClaim[] = (() => {
+    if (Array.isArray(wb.claims)) return wb.claims
+    const content = latestManuscript?.payload?.content
+    if (Array.isArray(content?.claims) && content.claims.length > 0) return content.claims
+    if (content?.claim) {
+      const basisId = latestManuscript?.payload?.claim_basis?.id
+      return [
+        {
+          id: 'claim-1',
+          text: String(content.claim),
+          claim_type: null,
+          evidence_ids: basisId ? [String(basisId)] : [],
+          counter_evidence_ids: [],
+          status: null,
+          limitations: content.limitations != null ? String(content.limitations) : null,
+          source: 'legacy_claim',
+        },
+      ]
+    }
+    return []
+  })()
+
+  // S1 contract: independent reproductions
+  const resolvedReproductions: ReproductionReport[] = Array.isArray(wb.reproductions) ? wb.reproductions : []
+  const resolvedReservedEvaluations = Array.isArray(wb.reserved_evaluations) ? wb.reserved_evaluations : []
+  const l3QualifiedIds = new Set(
+    evidence.synthetic
+      ? []
+      : resolvedReproductions
+          .filter(
+            (r) =>
+              r.current_lineage &&
+              r.evidence_class !== 'demo' &&
+              r.independent_data === true &&
+              r.outcome === 'reproduced',
+          )
+          .map((r) => r.id),
+  )
+
+  const showReproductionCard =
+    wb.reproductions !== undefined ||
+    resolvedReproductions.length > 0 ||
+    succeededAnalysisRuns.length > 0
+
+  const exportKind =
+    wb.export.kind ??
+    wb.export.bundle_kind ??
+    (wb.export.eligible ? (evidence.synthetic ? 'synthetic_software_walkthrough' : 'empirical_local_bundle') : null)
 
   const filteredRecords = [...records].reverse().filter((r) => {
     if (recordFilter === 'all') return true
     if (recordFilter === 'artifacts') return r.kind === 'artifact'
-    if (recordFilter === 'runs') return ['run', 'provider_run', 'provider_reservation'].includes(r.kind)
+    if (recordFilter === 'runs') {
+      return ['run', 'reserved_evaluation', 'provider_run', 'provider_reservation', 'reproduction_report'].includes(r.kind)
+    }
     return ['gate_decision', 'revision', 'export_approval'].includes(r.kind)
   })
 
@@ -332,6 +516,16 @@ export function ProjectWorkbenchPage() {
 
   return (
     <div className="space-y-5">
+      {/* 409 Stale Revision Recovery Banner */}
+      {conflictMsg && (
+        <ConflictBanner
+          message={conflictMsg}
+          lang={lang}
+          reloading={reloadingConflict}
+          onReload={handleReloadConflict}
+          onDismiss={() => setConflictMsg(null)}
+        />
+      )}
       {/* Breadcrumb + Top Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
@@ -363,8 +557,12 @@ export function ProjectWorkbenchPage() {
           <div className="min-w-0 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="neutral">{domainName(project.domain, lang)}</Badge>
-              <Badge tone={evidence.synthetic ? 'demo' : evidence.level === 'L2' ? 'verified' : 'info'}>
-                {lang === 'ko' ? evidence.label_ko : evidence.label_en}
+              <Badge
+                tone={evidence.synthetic ? 'demo' : isL3 || evidence.level === 'L2' ? 'verified' : 'info'}
+                className={isL3 ? 'ring-1 ring-teal-500/50 dark:ring-teal-400/50' : ''}
+              >
+                {isL3 && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                <span>{lang === 'ko' ? evidence.label_ko : evidence.label_en}</span>
               </Badge>
               <Badge tone={statusTone(project.status)}>{statusName(project.status, lang)}</Badge>
               <span className="font-mono text-xs text-slate-400">rev {project.revision}</span>
@@ -448,10 +646,13 @@ export function ProjectWorkbenchPage() {
       </div>
 
       {/* Sub-navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-2 dark:border-slate-800">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-2 dark:border-slate-800" role="tablist">
         {(
           [
             ['workbench', Wrench, t(lang, '단계 작업대', 'Stage Workbench')],
+            ...(allComparableRuns.length > 0
+              ? ([['compare', GitCompare, t(lang, `실행 비교 (${allComparableRuns.length})`, `Run Compare (${allComparableRuns.length})`)]] as const)
+              : []),
             ['graph', GitBranch, t(lang, `근거 계보 그래프 (${graph.nodes.length})`, `Provenance Graph (${graph.nodes.length})`)],
             ['timeline', History, t(lang, `전체 기록 (${records.length})`, `Journal (${records.length})`)],
             ['manuscript', FileText, t(lang, '원고 · 내보내기', 'Manuscript & Export')],
@@ -460,6 +661,8 @@ export function ProjectWorkbenchPage() {
           <button
             key={id}
             type="button"
+            role="tab"
+            aria-selected={tab === id}
             onClick={() => setTab(id)}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               tab === id
@@ -476,7 +679,7 @@ export function ProjectWorkbenchPage() {
       {/* TAB 1: ACTIVE STAGE WORKBENCH */}
       {tab === 'workbench' && (
         <div className="grid gap-5 lg:grid-cols-12">
-          <div className="space-y-5 lg:col-span-8">
+          <div className="min-w-0 space-y-5 lg:col-span-8">
             {/* Paused / Rejected Banner */}
             {(project.status === 'paused' || project.status === 'rejected') && (
               <Panel
@@ -629,32 +832,34 @@ export function ProjectWorkbenchPage() {
                   {wb.analysis.methods.map((m) => (
                     <div
                       key={m.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50"
+                      className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50"
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                            {lang === 'ko' ? m.label_ko : m.label_en}
-                          </span>
-                          <Badge tone={m.evidence_class === 'demo' ? 'demo' : 'info'}>{m.method_id}</Badge>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              {lang === 'ko' ? m.label_ko : m.label_en}
+                            </span>
+                            <Badge tone={m.evidence_class === 'demo' ? 'demo' : 'info'}>{m.method_id}</Badge>
+                          </div>
+                          {m.reason && (
+                            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{m.reason}</p>
+                          )}
                         </div>
-                        {m.reason && (
-                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{m.reason}</p>
-                        )}
+                        <button
+                          type="button"
+                          disabled={!m.eligible || !!busy}
+                          onClick={() => handleRunAnalysis(m.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          <span>
+                            {busy === `run-${m.id}`
+                              ? t(lang, '격리 실행 중…', 'Running…')
+                              : t(lang, '격리 분석 실행', 'Execute Method')}
+                          </span>
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        disabled={!m.eligible || !!busy}
-                        onClick={() => handleRunAnalysis(m.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                        <span>
-                          {busy === `run-${m.id}`
-                            ? t(lang, '격리 실행 중…', 'Running…')
-                            : t(lang, '격리 분석 실행', 'Execute Method')}
-                        </span>
-                      </button>
                     </div>
                   ))}
                 </div>
@@ -768,6 +973,17 @@ export function ProjectWorkbenchPage() {
                       )
                     })}
                   </div>
+
+                  {/* Structured Multi-Claim Editor for G6 Manuscript */}
+                  {project.stage === 'manuscript' && (
+                    <StructuredClaimsEditor
+                      claims={structuredClaims}
+                      records={records}
+                      lang={lang}
+                      onChange={setStructuredClaims}
+                    />
+                  )}
+
                   <div className="flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
                     <span className="text-[11px] text-slate-500">
                       {t(lang, '대상 리비전', 'Target Revision')}: <code className="font-mono">r{project.revision}</code>
@@ -795,6 +1011,13 @@ export function ProjectWorkbenchPage() {
                   '로컬 내보내기는 출판이나 동료 심사가 아닙니다. 외부 공개는 연구자의 별도 결정입니다.',
                   'Local export is not publication or peer review. External sharing remains a separate human process.',
                 )}
+                action={
+                  exportKind ? (
+                    <Badge tone={exportKind === 'synthetic_software_walkthrough' ? 'demo' : 'verified'}>
+                      {EXPORT_KIND_LABEL[exportKind]?.[lang] ?? exportKind}
+                    </Badge>
+                  ) : undefined
+                }
               >
                 {!wb.export.eligible ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -802,6 +1025,12 @@ export function ProjectWorkbenchPage() {
                   </p>
                 ) : wb.export.can_approve ? (
                   <form onSubmit={handleApproveExport} className="space-y-3.5">
+                    {exportKind && (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
+                        <span className="font-semibold">{t(lang, '번들 유형', 'Bundle Kind')}:</span>{' '}
+                        {EXPORT_KIND_LABEL[exportKind]?.[lang] ?? exportKind}
+                      </div>
+                    )}
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                         {t(lang, '내보내기 승인 사유', 'Export Authorization Rationale')}
@@ -841,9 +1070,14 @@ export function ProjectWorkbenchPage() {
                   </form>
                 ) : (
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 dark:border-emerald-900 dark:bg-emerald-950/30">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 dark:border-emerald-900 dark:bg-emerald-950/30">
                       <div className="text-xs font-medium text-emerald-800 dark:text-emerald-200">
-                        {t(lang, '현재 리비전의 로컬 내보내기가 승인되었습니다.', 'Local export is authorized for this revision.')}
+                        <div>{t(lang, '현재 리비전의 로컬 내보내기가 승인되었습니다.', 'Local export is authorized for this revision.')}</div>
+                        {exportKind && (
+                          <div className="mt-0.5 font-mono text-[11px] opacity-85">
+                            kind: {exportKind} · scope: local_export_only
+                          </div>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -857,6 +1091,7 @@ export function ProjectWorkbenchPage() {
                     </div>
                     {lastExport && (
                       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] dark:border-slate-800 dark:bg-slate-900">
+                        {lastExport.kind && <div>kind: {lastExport.kind}</div>}
                         <div>path: {lastExport.path}</div>
                         <div>sha256: {lastExport.sha256}</div>
                         <div>bytes: {lastExport.bytes.toLocaleString()} B</div>
@@ -865,6 +1100,18 @@ export function ProjectWorkbenchPage() {
                   </div>
                 )}
               </Panel>
+            )}
+
+            {/* Reserved-Basin Holdout Evaluation (S1 top-level action, available after G4 acceptance) */}
+            {(wb.reserved_evaluation_action || resolvedReservedEvaluations.length > 0) && (
+              <ReservedBasinEvaluationCard
+                action={wb.reserved_evaluation_action}
+                evaluations={resolvedReservedEvaluations}
+                lang={lang}
+                busy={busy === 'run-reserved'}
+                onSelectRecord={setSelectedRecordId}
+                onRunEvaluation={handleRunReservedEvaluation}
+              />
             )}
 
             {/* Latest Analysis Visualization Summary */}
@@ -891,7 +1138,7 @@ export function ProjectWorkbenchPage() {
           </div>
 
           {/* Right Column: Bounded Agent Assistance + Recent Suggestions */}
-          <div className="space-y-5 lg:col-span-4">
+          <div className="min-w-0 space-y-5 lg:col-span-4">
             <Panel
               title={
                 <span className="flex items-center gap-1.5 text-violet-700 dark:text-violet-300">
@@ -983,6 +1230,27 @@ export function ProjectWorkbenchPage() {
               )}
             </Panel>
 
+            {/* Independent Reproduction & L3 Card (S1 Contract) */}
+            {showReproductionCard && (
+              <IndependentReproductionCard
+                reproductions={resolvedReproductions}
+                analysisRuns={succeededAnalysisRuns}
+                defaultAnalysisRunId={defaultAnalysisRunId}
+                defaultDatasetSha={
+                  typeof latestDataManifest?.payload?.content?.sha256 === 'string'
+                    ? latestDataManifest.payload.content.sha256
+                    : ''
+                }
+                evidenceLevel={evidence.level}
+                isSynthetic={evidence.synthetic}
+                actor={actor}
+                lang={lang}
+                busy={busy === 'reproduction'}
+                onSelectRecord={setSelectedRecordId}
+                onSubmitReport={handleRecordReproduction}
+              />
+            )}
+
             {/* Recent Role Suggestions */}
             {recentSuggestions.length > 0 && (
               <Panel title={t(lang, '기록된 모델 제안', 'Recorded Suggestions')}>
@@ -1014,6 +1282,15 @@ export function ProjectWorkbenchPage() {
         </div>
       )}
 
+      {/* TAB: RUN COMPARISON */}
+      {tab === 'compare' && (
+        <RunComparePanel
+          records={records}
+          lang={lang}
+          onSelectRecord={setSelectedRecordId}
+        />
+      )}
+
       {/* TAB 2: PROVENANCE GRAPH */}
       {tab === 'graph' && (
         <Panel
@@ -1029,6 +1306,7 @@ export function ProjectWorkbenchPage() {
             edges={graph.edges}
             lang={lang}
             selectedId={selectedRecordId}
+            l3QualifiedIds={l3QualifiedIds}
             onSelect={setSelectedRecordId}
           />
         </Panel>
@@ -1082,7 +1360,13 @@ export function ProjectWorkbenchPage() {
                           ? `${r.payload.gate} · ${statusName(r.payload.decision, lang)}`
                           : r.kind === 'provider_run' || r.kind === 'provider_reservation'
                             ? `${roleName(r.payload.role, lang)} · ${statusName(r.payload.status, lang)}`
-                            : r.kind}
+                            : r.kind === 'reproduction_report'
+                              ? `${t(lang, '독립 재현 보고서', 'Reproduction Report')} · ${
+                                  REPRODUCTION_OUTCOME_LABEL[r.payload.outcome]?.[lang] ?? r.payload.outcome ?? ''
+                                }`
+                              : r.kind === 'reserved_evaluation'
+                                ? `${t(lang, '예비 유역 평가', 'Reserved-Basin Evaluation')} · ${statusName(r.payload.status ?? 'recorded', lang)}`
+                                : r.kind}
                     </span>
                     <Badge tone={statusTone(r.standing)}>
                       {STANDINGS_LABEL[r.standing ?? 'recorded']?.[lang] ?? r.standing}
@@ -1106,69 +1390,86 @@ export function ProjectWorkbenchPage() {
 
       {/* TAB 4: MANUSCRIPT & CLAIMS */}
       {tab === 'manuscript' && (
-        <Panel
-          title={t(lang, '원고 초안 및 주장-근거 연결', 'Manuscript Draft & Claim Traceability')}
-          subtitle={t(lang, '로컬 초안이며 외부 투고나 동료 심사를 의미하지 않습니다.', 'Local draft only; never an external submission or peer-reviewed paper.')}
-        >
-          {latestManuscript ? (
-            <div className="space-y-5">
-              <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-4 dark:border-blue-900/60 dark:bg-blue-950/20">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
-                  {t(lang, '지정된 핵심 주장 (Claim)', 'Designated Claim')}
-                </div>
-                <p className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
-                  {latestManuscript.payload.content.claim}
-                </p>
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span>{t(lang, '근거 단계', 'Basis stage')}: {stageName(latestManuscript.payload.content.basis_stage, lang)}</span>
-                  {latestManuscript.payload.claim_basis?.id && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRecordId(latestManuscript.payload.claim_basis.id)}
-                      className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
-                    >
-                      {t(lang, '연결된 근거 기록 보기 →', 'Inspect pinned basis artifact →')}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-5 dark:border-slate-800 dark:bg-slate-900/40">
-                <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  {t(lang, '초안 본문', 'Draft Body')}
-                </div>
-                <div className="whitespace-pre-wrap text-sm leading-7 text-slate-800 dark:text-slate-200">
-                  {latestManuscript.payload.content.draft}
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="rounded-lg border border-slate-200 p-3.5 text-xs dark:border-slate-800">
-                  <div className="font-semibold text-slate-500">{t(lang, '한계점 (Limitations)', 'Limitations')}</div>
-                  <p className="mt-1 leading-5 text-slate-800 dark:text-slate-200">
-                    {latestManuscript.payload.content.limitations}
+        <div className="space-y-5">
+          <Panel
+            title={t(lang, '원고 초안 및 주장-근거 연결', 'Manuscript Draft & Claim Traceability')}
+            subtitle={t(lang, '로컬 초안이며 외부 투고나 동료 심사를 의미하지 않습니다.', 'Local draft only; never an external submission or peer-reviewed paper.')}
+            action={
+              exportKind ? (
+                <Badge tone={exportKind === 'synthetic_software_walkthrough' ? 'demo' : 'verified'}>
+                  {EXPORT_KIND_LABEL[exportKind]?.[lang] ?? exportKind}
+                </Badge>
+              ) : undefined
+            }
+          >
+            {latestManuscript ? (
+              <div className="space-y-5">
+                <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-4 dark:border-blue-900/60 dark:bg-blue-950/20">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                    {t(lang, '지정된 핵심 주장 (Claim)', 'Designated Claim')}
+                  </div>
+                  <p className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
+                    {latestManuscript.payload.content.claim}
                   </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span>{t(lang, '근거 단계', 'Basis stage')}: {stageName(latestManuscript.payload.content.basis_stage, lang)}</span>
+                    {latestManuscript.payload.claim_basis?.id && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRecordId(latestManuscript.payload.claim_basis.id)}
+                        className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                      >
+                        {t(lang, '연결된 근거 기록 보기 →', 'Inspect pinned basis artifact →')}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="rounded-lg border border-slate-200 p-3.5 text-xs dark:border-slate-800">
-                  <div className="font-semibold text-slate-500">{t(lang, 'AI 보조 공개 내역', 'AI Disclosure')}</div>
-                  <p className="mt-1 leading-5 text-slate-800 dark:text-slate-200">
-                    {latestManuscript.payload.content.ai_disclosure}
-                  </p>
+
+                {/* Claim-Evidence Review Table (DASHBOARD.md §8) */}
+                <ClaimEvidenceTable
+                  claims={resolvedClaims}
+                  allRecords={records}
+                  lang={lang}
+                  onSelectRecord={setSelectedRecordId}
+                />
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-5 dark:border-slate-800 dark:bg-slate-900/40">
+                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    {t(lang, '초안 본문', 'Draft Body')}
+                  </div>
+                  <div className="whitespace-pre-wrap text-sm leading-7 text-slate-800 dark:text-slate-200">
+                    {latestManuscript.payload.content.draft}
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="rounded-lg border border-slate-200 p-3.5 text-xs dark:border-slate-800">
+                    <div className="font-semibold text-slate-500">{t(lang, '한계점 (Limitations)', 'Limitations')}</div>
+                    <p className="mt-1 leading-5 text-slate-800 dark:text-slate-200">
+                      {latestManuscript.payload.content.limitations}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3.5 text-xs dark:border-slate-800">
+                    <div className="font-semibold text-slate-500">{t(lang, 'AI 보조 공개 내역', 'AI Disclosure')}</div>
+                    <p className="mt-1 leading-5 text-slate-800 dark:text-slate-200">
+                      {latestManuscript.payload.content.ai_disclosure}
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : (
-            <EmptyState
-              icon={<FileText className="h-5 w-5" />}
-              title={t(lang, '제출된 원고 초안이 없습니다', 'No manuscript draft submitted yet')}
-              description={t(
-                lang,
-                'G1–G5 단계를 완료한 뒤 원고 단계(G6)에서 주장, 근거 단계, 한계점 및 AI 사용 내역을 제출하세요.',
-                'Complete gates G1–G5 first, then submit the traceable draft, claim, limitations and AI disclosure at G6.',
-              )}
-            />
-          )}
-        </Panel>
+            ) : (
+              <EmptyState
+                icon={<FileText className="h-5 w-5" />}
+                title={t(lang, '제출된 원고 초안이 없습니다', 'No manuscript draft submitted yet')}
+                description={t(
+                  lang,
+                  'G1–G5 단계를 완료한 뒤 원고 단계(G6)에서 주장, 근거 단계, 한계점 및 AI 사용 내역을 제출하세요.',
+                  'Complete gates G1–G5 first, then submit the traceable draft, claim, limitations and AI disclosure at G6.',
+                )}
+              />
+            )}
+          </Panel>
+        </div>
       )}
 
       {/* Revise / Reopen Stage Modal */}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
   Activity,
@@ -13,6 +13,7 @@ import {
   Moon,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   ShieldCheck,
   Sun,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react'
 import { useLab } from '../context/LabContext'
 import { t } from '../i18n'
+import { CommandPalette } from './CommandPalette'
 import { CreateProjectModal } from './CreateProjectModal'
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -39,9 +41,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate()
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [editingActor, setEditingActor] = useState(false)
   const [actorDraft, setActorDraft] = useState(actor)
   const [refreshing, setRefreshing] = useState(false)
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -228,18 +242,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-slate-200/80 bg-white/85 px-4 backdrop-blur-md dark:border-slate-800/80 dark:bg-[#0c1220]/85 sm:px-6">
-          <div className="flex items-center gap-2.5">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/85 px-3 backdrop-blur-md dark:border-slate-800/80 dark:bg-[#0c1220]/85 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 lg:hidden"
+              className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 lg:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <span className="text-sm font-semibold tracking-tight lg:hidden">Open Agentic Lab</span>
-            <span className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 sm:inline-flex">
+            <span className="truncate text-sm font-semibold tracking-tight lg:hidden">Open Agentic Lab</span>
+            <span className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 md:inline-flex">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
               <span>
                 {t(
@@ -251,12 +265,27 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label={t(lang, '빠른 검색 열기 (Ctrl+K)', 'Open quick search (Ctrl+K)')}
+              title={t(lang, '빠른 검색 · 명령 팔레트 (Ctrl+K / ⌘K)', 'Quick Search · Command Palette (Ctrl+K / ⌘K)')}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-2.5"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">{t(lang, '빠른 이동…', 'Quick jump…')}</span>
+              <kbd className="hidden rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-400 dark:border-slate-700 dark:bg-slate-800 sm:inline">
+                ⌘K
+              </kbd>
+            </button>
+
             <button
               type="button"
               onClick={handleRefresh}
+              aria-label={t(lang, '최신 커밋 상태 새로고침', 'Reload latest committed state')}
               title={t(lang, '최신 커밋 상태 새로고침', 'Reload latest committed state')}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-2.5"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">{t(lang, '새로고침', 'Sync')}</span>
@@ -272,7 +301,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   key={code}
                   type="button"
                   onClick={() => setLang(code)}
-                  className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                  className={`rounded-md px-1.5 py-1 text-[11px] font-semibold transition sm:px-2 ${
                     lang === code
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
                       : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
@@ -287,7 +316,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={toggleTheme}
               aria-label={t(lang, '테마 전환', 'Toggle theme')}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -321,6 +350,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
           ))}
         </div>
       )}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onOpenCreateProject={() => setCreateOpen(true)}
+      />
 
       <CreateProjectModal
         open={createOpen}

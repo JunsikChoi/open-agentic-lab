@@ -38,6 +38,46 @@ export const STATUS_LABEL: Record<string, { ko: string; en: string }> = {
   missing: { ko: '준비 전', en: 'Not Prepared' },
   invalid: { ko: '무결성 불일치', en: 'Checksum Mismatch' },
   unavailable: { ko: '확인 불가', en: 'Unavailable' },
+  reproduced: { ko: '재현 성공', en: 'Reproduced' },
+  partially_reproduced: { ko: '부분 재현', en: 'Partially Reproduced' },
+  contradictory: { ko: '상반 결과', en: 'Contradictory' },
+  supported: { ko: '근거 지지', en: 'Supported' },
+  qualified: { ko: '조건부 지지', en: 'Qualified' },
+  contradicted: { ko: '반박됨', en: 'Contradicted' },
+  insufficient: { ko: '근거 부족', en: 'Insufficient' },
+}
+
+export const CLAIM_TYPE_LABEL: Record<string, { ko: string; en: string }> = {
+  descriptive: { ko: '기술적 (Descriptive)', en: 'Descriptive' },
+  predictive: { ko: '예측적 (Predictive)', en: 'Predictive' },
+  causal: { ko: '인과적 (Causal)', en: 'Causal' },
+  novelty: { ko: '독창성 (Novelty)', en: 'Novelty' },
+  methodological: { ko: '방법론 (Methodological)', en: 'Methodological' },
+}
+
+export const CLAIM_STATUS_LABEL: Record<string, { ko: string; en: string }> = {
+  supported: { ko: '근거 지지', en: 'Supported' },
+  qualified: { ko: '조건부 지지', en: 'Qualified' },
+  contradicted: { ko: '반박 근거 존재', en: 'Contradicted' },
+  insufficient: { ko: '근거 부족', en: 'Insufficient' },
+}
+
+export const REPRODUCTION_OUTCOME_LABEL: Record<string, { ko: string; en: string }> = {
+  reproduced: { ko: '재현 성공 (Reproduced)', en: 'Reproduced' },
+  partially_reproduced: { ko: '부분 재현 (Partially Reproduced)', en: 'Partially Reproduced' },
+  failed: { ko: '재현 실패 (Failed)', en: 'Failed' },
+  contradictory: { ko: '상반 결과 (Contradictory)', en: 'Contradictory' },
+}
+
+export const EXPORT_KIND_LABEL: Record<string, { ko: string; en: string }> = {
+  synthetic_software_walkthrough: {
+    ko: '합성 데이터 소프트웨어 워크스루 번들 (비실증)',
+    en: 'Synthetic Software Walkthrough Bundle (Non-Empirical)',
+  },
+  empirical_local_bundle: {
+    ko: '실증 연구 로컬 번들 (출판·동료심사 아님)',
+    en: 'Empirical Local Bundle (Not Published / Not Peer-Reviewed)',
+  },
 }
 
 export const ROLES_LABEL: Record<string, { ko: string; en: string }> = {
@@ -91,6 +131,8 @@ export const STANDINGS_LABEL: Record<string, { ko: string; en: string }> = {
   stale_discarded: { ko: '폐기됨 (이전 리비전)', en: 'Stale Discarded' },
   current_export_approval: { ko: '유효한 내보내기 승인', en: 'Valid Export Approval' },
   expired_export_approval: { ko: '만료된 내보내기 승인', en: 'Expired Export Approval' },
+  current_lineage: { ko: '현재 계보', en: 'Current Lineage' },
+  historical_lineage: { ko: '과거 계보', en: 'Historical Lineage' },
   recorded: { ko: '기록됨', en: 'Recorded' },
 }
 
@@ -132,6 +174,12 @@ export const FIELD_LABEL: Record<string, { ko: string; en: string }> = {
   ai_disclosure: { ko: 'AI 보조 사용 내역', en: 'AI Assistance Disclosure' },
   findings: { ko: '심사 소견 (Findings)', en: 'Review Findings' },
   conflicts: { ko: '이해관계 (Conflicts)', en: 'Conflicts of Interest' },
+  claims: { ko: '구조화 주장 목록 (Claims)', en: 'Structured Claims' },
+  reproducer: { ko: '재현 수행자 (Reproducer)', en: 'Reproducer' },
+  method_sha256: { ko: '방법 SHA-256', en: 'Method SHA-256' },
+  dataset_sha256: { ko: '데이터셋 SHA-256', en: 'Dataset SHA-256' },
+  independent_data: { ko: '독립 데이터 여부', en: 'Independent Data' },
+  notes: { ko: '재현 소견 (Notes)', en: 'Reproduction Notes' },
 }
 
 export function t(lang: Lang, ko: string, en: string): string {

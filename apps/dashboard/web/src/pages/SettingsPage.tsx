@@ -64,7 +64,7 @@ export function SettingsPage() {
               value={actorInput}
               onChange={(e) => setActorInput(e.target.value)}
               maxLength={120}
-              className="min-w-[200px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
             />
             <button
               type="submit"
@@ -85,17 +85,17 @@ export function SettingsPage() {
           }
         >
           <dl className="space-y-2.5 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-500">{t(lang, '데이터 디렉토리 (mode 0700)', 'Private Data Dir (0700)')}</dt>
-              <dd className="truncate font-mono font-medium text-slate-900 dark:text-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <dt className="shrink-0 text-slate-500">{t(lang, '데이터 디렉토리 (mode 0700)', 'Private Data Dir (0700)')}</dt>
+              <dd className="min-w-0 max-w-full truncate font-mono font-medium text-slate-900 dark:text-slate-100" title={lab?.data_dir ?? ''}>
                 {lab?.data_dir ?? '—'}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <dt className="text-slate-500">{t(lang, 'SQLite 스키마 버전', 'SQLite Schema Version')}</dt>
               <dd className="font-mono font-semibold">v{lab?.schema_version ?? '—'}</dd>
             </div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <dt className="text-slate-500">{t(lang, '바인딩 범위', 'Network Binding')}</dt>
               <dd>
                 <Badge tone="verified">127.0.0.1 loopback + CSRF token</Badge>
@@ -126,7 +126,7 @@ export function SettingsPage() {
           }
         >
           <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
               <span className="font-mono text-slate-600 dark:text-slate-300">
                 {llamaCheck?.endpoint ?? 'http://127.0.0.1:8080'}
               </span>
@@ -166,7 +166,7 @@ export function SettingsPage() {
         >
           <div className="flex flex-wrap gap-2">
             {(lab?.domains ?? []).map((d) => (
-              <Badge key={d} tone="info">
+              <Badge key={d} tone="info" className="max-w-full whitespace-normal break-words">
                 {domainName(d, lang)} · <span className="font-mono text-[10px] opacity-80">{d}</span>
               </Badge>
             ))}

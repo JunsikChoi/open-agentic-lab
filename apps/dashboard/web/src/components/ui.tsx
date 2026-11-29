@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react'
-import { Check, Copy, X } from 'lucide-react'
-import { shortHash } from '../i18n'
+import React, { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, Check, Copy, RefreshCw, X } from 'lucide-react'
+import { shortHash, t } from '../i18n'
+import type { Lang } from '../types'
 
 export type BadgeTone = 'neutral' | 'info' | 'verified' | 'attention' | 'danger' | 'agent' | 'demo'
 
@@ -41,7 +42,14 @@ export function statusTone(status: string | null | undefined): BadgeTone {
     case 'current_input':
     case 'current_decision':
     case 'current_export_approval':
+    case 'current_lineage':
     case 'fresh':
+    case 'reproduced':
+    case 'supported':
+    case 'independent_evaluation':
+    case 'reproduction_report':
+    case 'L3':
+    case 'L3_reproduced':
       return 'verified'
     case 'review_pending':
     case 'changes_requested':
@@ -49,6 +57,9 @@ export function statusTone(status: string | null | undefined): BadgeTone {
     case 'awaiting_receipt':
     case 'deferred':
     case 'stale':
+    case 'qualified':
+    case 'partially_reproduced':
+    case 'insufficient':
       return 'attention'
     case 'failed':
     case 'rejected':
@@ -57,6 +68,7 @@ export function statusTone(status: string | null | undefined): BadgeTone {
     case 'unavailable':
     case 'stale_discarded':
     case 'contradictory':
+    case 'contradicted':
       return 'danger'
     case 'model_suggestion':
       return 'agent'
@@ -88,7 +100,7 @@ export function Panel({
 }) {
   return (
     <section
-      className={`rounded-xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827] ${className}`}
+      className={`min-w-0 rounded-xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827] ${className}`}
     >
       {(title || action) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5 dark:border-slate-800/80">
@@ -146,14 +158,52 @@ export function Modal({
   children: React.ReactNode
   maxWidth?: string
 }) {
+  const prevFocusRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
   useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+    if (open) {
+      wasOpenRef.current = true
+      prevFocusRef.current = document.activeElement as HTMLElement | null
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') onCloseRef.current()
+      }
+      window.addEventListener('keydown', onKey)
+      const timer = window.setTimeout(() => {
+        const firstField = bodyRef.current?.querySelector<HTMLElement>(
+          'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])',
+        )
+        if (firstField) {
+          firstField.focus()
+        } else {
+          panelRef.current?.focus()
+        }
+      }, 10)
+      return () => {
+        window.clearTimeout(timer)
+        window.removeEventListener('keydown', onKey)
+      }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false
+      prevFocusRef.current?.focus?.()
+      prevFocusRef.current = null
+    }
+  }, [open])
+
+  useEffect(() => {
+    return () => {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false
+        prevFocusRef.current?.focus?.()
+        prevFocusRef.current = null
+      }
+    }
+  }, [])
 
   if (!open) return null
   return (
@@ -167,7 +217,9 @@ export function Modal({
       }}
     >
       <div
-        className={`w-full ${maxWidth} max-h-[88vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700/80 dark:bg-[#0f172a]`}
+        ref={panelRef}
+        tabIndex={-1}
+        className={`w-full ${maxWidth} max-h-[88vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl focus:outline-none dark:border-slate-700/80 dark:bg-[#0f172a]`}
       >
         <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-100 bg-white/95 px-5 py-4 backdrop-blur dark:border-slate-800 dark:bg-[#0f172a]/95">
           <div>
@@ -183,7 +235,68 @@ export function Modal({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        <div ref={bodyRef} className="p-5">{children}</div>
+      </div>
+    </div>
+  )
+}
+
+export function ConflictBanner({
+  message,
+  lang,
+  reloading = false,
+  onReload,
+  onDismiss,
+}: {
+  message: string
+  lang: Lang
+  reloading?: boolean
+  onReload: () => void
+  onDismiss?: () => void
+}) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3.5 text-xs text-amber-950 shadow-xs dark:border-amber-700/80 dark:bg-amber-950/45 dark:text-amber-100"
+    >
+      <div className="flex min-w-0 items-start gap-2.5">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <div className="min-w-0">
+          <div className="font-semibold">
+            {t(lang, '리비전 충돌 감지 (409 Conflict · 이전 리비전)', 'Revision Conflict Detected (409 Conflict · Stale Revision)')}
+          </div>
+          <p className="mt-0.5 leading-5 text-amber-900/90 dark:text-amber-200/90">
+            {t(
+              lang,
+              '다른 작업(또는 CLI 명령)으로 프로젝트가 더 최신 리비전으로 변경되어 요청이 안전하게 거절되었습니다. 최신 상태를 불러온 뒤 다시 확인하세요.',
+              'This project moved to a newer revision in another session or CLI command, so the stale write was safely rejected. Reload the latest state before retrying.',
+            )}
+          </p>
+          {message && (
+            <p className="mt-1 font-mono text-[11px] text-amber-800/80 dark:text-amber-300/80">{message}</p>
+          )}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={onReload}
+          disabled={reloading}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-500 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${reloading ? 'animate-spin' : ''}`} />
+          <span>{t(lang, '최신 상태 다시 불러오기', 'Reload Latest State')}</span>
+        </button>
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label={t(lang, '닫기', 'Dismiss')}
+            className="rounded-lg p-1 text-amber-700 hover:bg-amber-200/60 dark:text-amber-300 dark:hover:bg-amber-900/50"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
     </div>
   )

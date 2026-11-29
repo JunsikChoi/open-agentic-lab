@@ -277,7 +277,7 @@ export function DiscoveryPage() {
           ) : (
             <div className="grid gap-5 lg:grid-cols-12">
               {/* Left Ranked List */}
-              <div className="space-y-2.5 lg:col-span-5">
+              <div className="min-w-0 space-y-2.5 lg:col-span-5">
                 {items.map((item) => {
                   const copy = item.localized[lang]
                   const active = selected?.id === item.id
@@ -319,7 +319,7 @@ export function DiscoveryPage() {
 
               {/* Right Inspector */}
               {selected && (
-                <div className="lg:col-span-7">
+                <div className="min-w-0 lg:col-span-7">
                   <Panel
                     title={
                       <div className="flex flex-wrap items-center gap-2">

@@ -55,10 +55,10 @@ export function InputsPage() {
             }
           >
             <div className="grid gap-5 lg:grid-cols-12">
-              <div className="space-y-4 lg:col-span-7">
+              <div className="min-w-0 space-y-4 lg:col-span-7">
                 <CoverageBars periods={item.periods} lang={lang} />
               </div>
-              <div className="space-y-4 lg:col-span-5">
+              <div className="min-w-0 space-y-4 lg:col-span-5">
                 <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 text-xs dark:border-slate-800 dark:bg-slate-900/50">
                   <div>
                     <dt className="text-[10px] uppercase tracking-wider text-slate-400">{t(lang, '측정 단위', 'Units')}</dt>
