@@ -13,9 +13,9 @@ from apps.cli.__main__ import main
 from packages.research_core import camels_pilot, workflow
 from packages.research_core.store import Conflict, LabError, Store
 from packages.research_core.workbench import project_workbench
-from tests.test_camels_worker import SAMPLE
+from tests.test_camels_worker import RESERVED, SAMPLE
 from workers import camels_kr
-from workers._camels_worker import analyze, read_observations
+from workers._camels_worker import RESERVED_YEARS, analyze, evaluate_frozen, read_observations
 
 
 class PilotCase(unittest.TestCase):
@@ -54,8 +54,8 @@ class PilotCase(unittest.TestCase):
 
     def advance(self, doc, stage, content, outcome="not_evaluated"):
         operation = self.store, doc["id"], doc["revision"]
-        reviewed = workflow.submit(*operation, stage, "software test", content)
-        return workflow.decide(self.store, doc["id"], reviewed["revision"], f"gate-{stage}", "software test",
+        reviewed = workflow.submit(*operation, f"{stage}-{doc['id']}", "software test", content)
+        return workflow.decide(self.store, doc["id"], reviewed["revision"], f"gate-{stage}-{doc['id']}", "software test",
                                "accepted", "Disposable test journal with invented data", outcome)
 
     def ready(self, *, hypothesis_changes=None, data_changes=None, **project_changes):
@@ -167,14 +167,13 @@ class CamelsPilotTests(PilotCase):
         self.assertEqual(bundle["contents"]["outcome_scope"], "exploratory_development")
 
 
-class EmpiricalVerificationTests(PilotCase):
-    """Reproduction, L3 and empirical local export on a disposable development study."""
-
-    def reviewed_run(self, runs=1):
-        project = self.ready()
+class StudyCase(PilotCase):
+    def reviewed_run(self, runs=1, **project_changes):
+        project = self.ready(**project_changes)
+        pid = project["id"]
         for attempt in range(runs):
-            project = workflow.camels_development(self.store, project["id"], project["revision"], f"run{attempt}", "test")
-        return workflow.decide(self.store, project["id"], project["revision"], "g4", "test", "accepted", "test only")
+            project = workflow.camels_development(self.store, pid, project["revision"], f"run{attempt}-{pid}", "test")
+        return workflow.decide(self.store, pid, project["revision"], f"g4-{pid}", "test", "accepted", "test only")
 
     def run_record(self, project):
         return workflow.accepted_inputs(self.store.records(project["id"]))["analysis"]
@@ -204,6 +203,11 @@ class EmpiricalVerificationTests(PilotCase):
         project = workflow.approve_export(self.store, project["id"], project["revision"],
                                           f"approve-{project['revision']}", "test", "Rights checked", True)
         return project, workflow.export_bundle(self.store, project["id"], project["revision"])
+
+
+
+class EmpiricalVerificationTests(StudyCase):
+    """Reproduction, L3 and empirical local export on a disposable development study."""
 
     def test_reproduction_raises_level_only_for_independent_reproduced_empirical_run(self):
         project = self.reviewed_run()
@@ -341,3 +345,188 @@ class EmpiricalVerificationTests(PilotCase):
         smuggled["approval"]["sha256"] = workflow.json_digest(smuggled["approval"]["payload"])
         with self.assertRaisesRegex(LabError, "outside the bundle"):
             workflow.verify_bundle(smuggled)
+
+
+class ReservedEvaluationTests(StudyCase):
+    """Separately confirmed, single-use evaluation of frozen predictors on the reserved gauge."""
+
+    def setUp(self):
+        super().setUp()
+        self.reserved = self.directory / "reserved.csv"
+        self.reserved.write_bytes(RESERVED)
+        self.reserved_sha = hashlib.sha256(RESERVED).hexdigest()
+
+        def isolated(raw, frozen):
+            with patch("workers._camels_worker.statistics.median", side_effect=AssertionError("refit")):
+                report = evaluate_frozen(read_observations(raw, tuple(RESERVED_YEARS)), frozen["monthly"],
+                                         frozen["pooled"])
+            report = json.loads(json.dumps({**report, "dataset_sha256": hashlib.sha256(raw).hexdigest()}))
+            camels_kr._validate_report(report, "reserved_eval", {**frozen, "sha256": report["dataset_sha256"]})
+            return report
+
+        self.isolated = isolated
+        self.evaluator = self.enterContext(patch.object(camels_kr, "evaluate_reserved", side_effect=isolated))
+        self.reader = self.enterContext(patch.object(camels_pilot, "read_reserved", wraps=camels_pilot.read_reserved))
+
+    def prepare_reserved(self):
+        return self.cli("camels-prepare-reserved", "--input", str(self.reserved), "--sha256", self.reserved_sha)
+
+    def evaluate(self, project, request_id="reserved", **options):
+        return workflow.camels_evaluate_reserved(self.store, project["id"], project["revision"], request_id, "test",
+                                                 confirm_reserved_once=options.pop("confirm", True), **options)
+
+    def test_prepare_reserved_is_separate_header_only_and_refuses_development_bytes(self):
+        prepared = self.prepare_reserved()
+        path = Path(prepared["path"])
+        self.assertEqual(path, camels_pilot.reserved_path(self.store.directory, self.reserved_sha))
+        self.assertNotEqual(path, camels_pilot.snapshot_path(self.store.directory))
+        self.assertEqual(path.read_bytes(), RESERVED)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual((prepared["inspection"], prepared["identity_check"], prepared["gauge"]),
+                         ("header_only", "expected_sha256_matched", "2001655"))
+        self.assertEqual(self.prepare_reserved(), prepared)
+        self.assertEqual(camels_pilot.prepared_reserved(self.store.directory), [self.reserved_sha])
+        self.evaluator.assert_not_called()
+        self.worker.assert_not_called()
+        self.assertEqual(self.cli("list"), [])
+        unpinned = self.cli("camels-prepare-reserved", "--input", str(self.reserved))
+        self.assertEqual(unpinned["identity_check"], "content_address_only")
+        for content, message in ((SAMPLE, "development gauge"), (b"date,flow\n2021-01-01,1\n", "header")):
+            self.reserved.write_bytes(content)
+            self.assertIn(message, self.cli("camels-prepare-reserved", "--input", str(self.reserved), status=1))
+        self.reserved.write_bytes(RESERVED)
+        self.assertIn("differs", self.cli("camels-prepare-reserved", "--input", str(self.reserved),
+                                          "--sha256", "0" * 64, status=1))
+        self.assertEqual(camels_pilot.prepared_reserved(self.store.directory), [self.reserved_sha])
+
+    def test_development_and_overview_never_open_the_reserved_gauge(self):
+        from packages.research_core.workspace import workspace_snapshot
+        self.prepare_reserved()
+        self.reader.reset_mock()
+        project = self.ready()
+        workspace_snapshot(self.store)
+        project = workflow.camels_development(self.store, project["id"], project["revision"], "run", "test")
+        project_workbench(self.store, project["id"])
+        workflow.decide(self.store, project["id"], project["revision"], "g4", "test", "accepted", "test only")
+        project_workbench(self.store, project["id"])
+        workspace_snapshot(self.store)
+        self.cli("camels-prepare", "--input", str(self.raw))
+        self.reader.assert_not_called()
+        self.evaluator.assert_not_called()
+
+    def test_gates_confirmation_and_preparation_fail_closed_without_reading(self):
+        project = self.ready()
+        with self.assertRaisesRegex(LabError, "confirm"):
+            self.evaluate(project, confirm=False)
+        with self.assertRaisesRegex(LabError, "confirm"):
+            self.evaluate(project, confirm="yes")
+        self.prepare_reserved()
+        self.reader.reset_mock()
+        with self.assertRaisesRegex(LabError, "accepted G4"):
+            self.evaluate(project)
+        project = workflow.camels_development(self.store, project["id"], project["revision"], "run", "test")
+        with self.assertRaisesRegex(LabError, "accepted G4"):
+            self.evaluate(project)
+        self.assertIn("accepted G4", project_workbench(self.store, project["id"])["reserved_evaluation_action"]["reason"])
+        project = workflow.decide(self.store, project["id"], project["revision"], "g4", "test", "accepted", "ok")
+        camels_pilot.reserved_path(self.store.directory, self.reserved_sha).unlink()
+        with self.assertRaisesRegex(LabError, "camels-prepare-reserved"):
+            self.evaluate(project)
+        with self.assertRaisesRegex(LabError, "lowercase"):
+            self.evaluate(project, reserved_sha256="XYZ")
+        self.assertFalse(any(r["kind"] == "reserved_evaluation" for r in self.store.records(project["id"])))
+        self.reader.assert_not_called()
+        self.evaluator.assert_not_called()
+
+    def test_single_use_evaluation_of_frozen_predictors(self):
+        self.prepare_reserved()
+        project = self.reviewed_run()
+        pid = project["id"]
+        before = self.store.records(pid)
+        run = self.run_record(project)
+        self.assertTrue(project_workbench(self.store, pid)["reserved_evaluation_action"]["eligible"])
+        result = self.cli("camels-eval-reserved", pid, "--revision", str(project["revision"]), "--actor", "test",
+                          "--request-id", "reserved", "--confirm-reserved-once")
+        self.assertEqual(result["evaluation"]["status"], "succeeded")
+        self.assertEqual(self.cli("camels-eval-reserved", pid, "--revision", str(project["revision"]), "--actor",
+                                  "test", "--request-id", "reserved", "--confirm-reserved-once"), result)
+        self.assertEqual(self.evaluator.call_count, 1)
+        records = self.store.records(pid)
+        self.assertEqual(records[:len(before)], before)  # the G4 development run is untouched
+        record = records[-1]
+        body = record["payload"]
+        self.assertEqual((record["kind"], body["evidence_class"], body["status"]),
+                         ("reserved_evaluation", "independent_evaluation", "succeeded"))
+        self.assertEqual(body["development_run"], {"id": run["id"], "sha256": run["sha256"]})
+        frozen = self.evaluator.call_args.args[1]
+        self.assertEqual(frozen, {"monthly": run["payload"]["result"]["training_monthly_medians"],
+                                  "pooled": run["payload"]["result"]["training_pooled_median"]})
+        self.assertEqual(body["result"]["metrics"], {"monthly_median_mae": 4 / 3, "pooled_median_mae": 3.0})
+        self.assertEqual((body["result"]["retraining"], body["result"]["reserved_dataset"]["sha256"]),
+                         ("none", self.reserved_sha))
+        self.assertEqual(body["lab_prior_uses"], [])
+
+        wb = project_workbench(self.store, pid)
+        evaluation, = wb["reserved_evaluations"]
+        self.assertTrue(evaluation["current_lineage"])
+        self.assertEqual(wb["evidence"]["level"], "L2")
+        self.assertIn("Reserved-basin evaluation recorded", wb["evidence"]["label_en"])
+        self.assertFalse(wb["reserved_evaluation_action"]["eligible"])
+        self.assertIn("already evaluated", wb["reserved_evaluation_action"]["reason"])
+        edges = {(e["from"], e["to"], e["relation"]) for e in wb["graph"]["edges"]}
+        self.assertIn((run["id"], record["id"], "evaluated_by"), edges)
+
+        project = self.store.project(pid)
+        with self.assertRaisesRegex(LabError, "already evaluated"):
+            self.evaluate(project, request_id="again")
+        # Revising the protocol and rerunning does not reopen the spent holdout in this project.
+        project = workflow.revise(self.store, pid, project["revision"], "rerun", "test", "analysis", "Rerun")
+        project = workflow.camels_development(self.store, pid, project["revision"], "run-2", "test")
+        project = workflow.decide(self.store, pid, project["revision"], "g4-2", "test", "accepted", "ok")
+        with self.assertRaisesRegex(LabError, "already evaluated"):
+            self.evaluate(project, request_id="after-revision")
+        self.assertFalse(project_workbench(self.store, pid)["reserved_evaluations"][0]["current_lineage"])
+        self.assertEqual(self.evaluator.call_count, 1)
+
+        # Another project in this lab may evaluate, but the earlier use is disclosed.
+        other = self.reviewed_run(request_id="second-project")
+        self.evaluate(other, request_id="other")
+        self.assertEqual(self.store.records(other["id"])[-1]["payload"]["lab_prior_uses"],
+                         [{"project_id": pid, "record_id": record["id"]}])
+
+    def test_failed_attempt_is_recorded_and_may_be_retried(self):
+        self.prepare_reserved()
+        project = self.reviewed_run()
+        self.evaluator.side_effect = camels_kr.PilotError("CAMELS-KR worker produced no report (exit 66).")
+        out = self.cli("camels-eval-reserved", project["id"], "--revision", str(project["revision"]), "--actor",
+                       "test", "--request-id", "bad", "--confirm-reserved-once", status=1)
+        self.assertEqual(out["evaluation"]["status"], "failed")
+        failed = self.store.records(project["id"])[-1]
+        self.assertIn("exit 66", failed["payload"]["error"])
+        self.evaluator.side_effect = self.isolated
+        project = self.evaluate(self.store.project(project["id"]), request_id="good")
+        retried = self.store.records(project["id"])[-1]["payload"]
+        self.assertEqual((retried["status"], retried["prior_failed_attempts"]), ("succeeded", [failed["id"]]))
+
+    def test_reserved_evaluation_travels_in_the_empirical_bundle(self):
+        self.prepare_reserved()
+        project = self.reviewed_run()
+        project = self.evaluate(project)
+        evaluation_id = self.store.records(project["id"])[-1]["id"]
+
+        def claims(_project):
+            return [{"id": "transfer", "text": "The frozen seasonal predictor did not transfer.",
+                     "claim_type": "predictive", "evidence_ids": [], "counter_evidence_ids": [evaluation_id],
+                     "status": "contradicted", "limitations": "One reserved gauge."}]
+
+        project = self.finish(project, outcome="contradictory", claims=claims)
+        project = self.cli("approve-export", project["id"], "--revision", str(project["revision"]), "--actor",
+                           "test", "--rights-checked", "--reason", "Local only", "--request-id", "approve")
+        saved = self.cli("export", project["id"], "--revision", str(project["revision"]))
+        contents = json.loads(Path(saved["path"]).read_text())["contents"]
+        self.assertEqual(contents["reserved_evaluations"][0]["id"], evaluation_id)
+        self.assertEqual(contents["evidence_records"], [])
+        report = self.cli("verify-export", "--input", saved["path"])
+        self.assertEqual((report["scope"], report["re_executed"], report["reserved_evaluations"]),
+                         ("empirical_local_bundle", False, 1))
+        self.assertIn("Reserved-basin evaluation recorded", contents["evidence_level"]["label_en"])
