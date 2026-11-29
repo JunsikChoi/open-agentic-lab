@@ -19,9 +19,113 @@ and an empty reviewed-results view. Each field, including a field with zero
 briefs, has a shareable page. The source allowlist and review procedure are
 described in [the public catalogue](../catalog/README.md). The current briefs
 are proposed studies with unresolved novelty and data rights questions.
-Real result submissions, public attempt records, importer and moderation contracts
-belong to P1/P2. Run `python3 -m unittest tests.test_discovery.PortalTests tests.test_portal_languages`
+Run `python3 -m unittest tests.test_discovery.PortalTests tests.test_portal_languages`
 to check reproducibility, link integrity, output isolation and existing-file preservation.
+
+**Implemented P1 data-only interchange (library and builder; CLI flag pending).** See
+[P1 interchange contracts](#p1-interchange-contracts). The default build still lists 0 results. No
+result manifest is committed to this repository: the P1 tests render invented public-only fixtures
+in temporary directories. Public attempt records and the actual moderation of real submissions
+belong to P2.
+
+## P1 interchange contracts
+
+Implemented in `packages/discovery/interchange.py` and `apps/portal/build.py`. Every function takes
+untrusted JSON and returns plain data. Nothing is executed, fetched, persisted or granted.
+
+### Versioned problem brief (`schema_version: 1`)
+
+`public_brief(candidate)` wraps an installed candidate as
+`{"schema_version": 1, "kind": "public_problem_brief", ...candidate}`. Candidate fields are the
+public seed fields plus `revision`, `sha256` and `catalogued_on`. The P0 per-brief download keeps its
+original bytes, without the envelope; add the two envelope fields to import one.
+
+`validate_public_brief(data)` accepts bytes, text or an object of at most 64 KiB and refuses:
+
+- duplicate keys, `NaN`/`Infinity`, unknown or missing fields, or another schema version or kind;
+- an ID that is not a lowercase slug, a domain outside the reviewed registry, or a status other than
+  `candidate`;
+- text that is empty or over its length bound, contains control characters, contains markup,
+  entities or `javascript:`/`data:`/`file:/` content, or contains private local paths;
+- links that are not HTTPS, carry credentials, or contain quotes or angle brackets;
+- an invalid year or ISO date, a criterion outside 0–5, a score that is not 4 × the criterion sum, or
+  a `sha256` that does not match the canonical seed JSON.
+
+`import_public_brief(data, *, installed=None)` validates the brief and compares it with the installed
+release. The relation is `identical_to_installed`, `newer_than_installed`, `older_than_installed` or
+`not_in_installed_release`. The same ID and revision with different content is a revision conflict
+and is refused. The result is a data-only review record with `permissions_granted: []` and
+`executable_content: "none"`. The importer stores nothing. Saving an imported brief in the lab is
+pending integration, and opening a project from it will still require the operator's source,
+novelty, data-rights and validation checks.
+`validate_public_brief_set(items)` also refuses duplicate IDs.
+
+### Public result manifest (`kind: public_result_manifest`, `schema_version: 1`)
+
+`build_public_result_manifest(bundle, *, manifest_id, title, rights_statement, candidate_id=None,
+domain=None, question=None, external_review="not_obtained", publication="not_published",
+status="active", supersedes_manifest_id=None, status_note=None)` takes an approved local export
+bundle:
+
+1. Refuses anything except `empirical_local_bundle`. Synthetic walkthroughs and demo evidence are
+   software demonstrations, not public scientific results.
+2. Runs the export verifier: record digests, G1–G7 chain, approval digest and derived labels.
+3. Builds a new object from named fields only. The title, candidate or domain and the rights
+   statement are human-supplied, because the bundle does not carry them.
+
+| Field | Content |
+| --- | --- |
+| `manifest_id`, `candidate_id` (optional), `domain` | Slug IDs; a candidate fixes the domain |
+| `title`, `question` | Human title; question from the accepted protocol unless supplied |
+| `evidence_class`, `evidence_level` | `level`, `code`, `label_en`, `label_ko`; L2 or L3 only |
+| `external_review` | `"not_obtained"` or a human-verified `{status: "human_verified_reference", reference_url, checked_on, note}` |
+| `publication` | `"not_published"` or `{status: deposited/preprint/submitted/accepted/published, reference_url, checked_on, note}` |
+| `outcome`, `outcome_scope` | Exactly as recorded at G5. `contradictory`, `null` and `inconclusive` are kept on equal terms with `supportive` |
+| `method` | `id`, `version`, `sha256` |
+| `dataset` | `identifier`, `version`, `source`, `license`, `sha256`, `units` |
+| `metrics` | Named finite numbers or null from the accepted run |
+| `claims` | `text`, `claim_type`, `status`, `limitations`; no record IDs |
+| `reproductions_summary` | Counts, plus each reproduction's outcome and whether it used independent data; reserved evaluations recorded and succeeded |
+| `limitations`, `ai_disclosure`, `bundle_sha256`, `rights_statement` | From the bundle and approval, plus the human rights statement |
+| `status`, `supersedes_manifest_id`, `status_note` | `active`, `corrected` or `retracted`; corrections and retractions require a note |
+
+Actors, rationales, record and project IDs, reproducer names and notes, drafts, coverage tables,
+provider logs and local paths are never copied. Free text that contains a private path or markup is
+refused rather than rewritten, so the contributor must redact it.
+
+`validate_public_result_manifest(data)` is the moderation check for one file.
+`revise_public_result_status(manifest, *, status, status_note)` marks an entry `corrected` or
+`retracted` without removing it. `canonical_manifest_json(manifest)` gives the downloadable,
+key-sorted form.
+
+### Results directory and static rendering
+
+`build(output, *, results_dir=None)` validates every manifest before writing anything.
+`load_public_results(directory)` reads regular `<manifest_id>.json` files only (no symbolic links,
+at most 256 KiB each, at most 500 files). It refuses:
+
+- duplicate IDs;
+- unknown candidates or a domain that differs from the candidate's;
+- a correction whose superseded entry is missing, still `active`, or superseded twice.
+
+A corrected or retracted entry therefore cannot silently disappear.
+
+With manifests, both languages render a results index with outcome badges, evidence level,
+`Not peer-reviewed` or the external-review state, and corrected or retracted badges. Each result
+also gets a detail page (`result-<id>.html`, `result-<id>.ko.html`) with:
+
+- correction and retraction banners, linked in both directions;
+- metrics, claims, method and dataset;
+- reproduction counts and outcomes, including failed and contradictory ones;
+- limitations, AI disclosure, rights, the bundle digest and the manifest digest;
+- the canonical JSON download (`result-<id>.json`).
+
+Candidate pages list every linked entry, including negative and retracted ones. Without
+`results_dir`, or with an empty directory, every page except the updated contribution guide and
+stylesheet is byte-identical to P0, including the empty results index. The `python -m apps.portal`
+`--results` flag and a committed results directory are pending integration, so a merged manifest
+does not yet appear on a site built from the command line. Verify with
+`python3 -m unittest -v tests.test_interchange tests.test_portal_languages tests.test_discovery`.
 
 ## Vision
 
@@ -118,7 +222,7 @@ Do not conflate the following independent dimensions:
 | Phase | Deliverable and acceptance |
 | --- | --- |
 | Portal P0 | Static public site (e.g. GitHub Pages), with reviewed versioned JSON/Markdown files and five existing candidate questions. Domain filtering, details, brief download, honest empty results view and contribution instructions. No accounts or backend required. |
-| Portal P1 | Versioned problem-brief and result-manifest contracts, human-directed local import/export, validated catalogue files and manual pull-request moderation. Test duplicate IDs, unsafe/invalid records, claim labels, revision conflicts and privacy boundaries. |
+| Portal P1 | Versioned problem-brief and result-manifest contracts, human-directed local import/export, validated catalogue files and manual pull-request moderation. Test duplicate IDs, unsafe/invalid records, claim labels, revision conflicts and privacy boundaries. **Contracts, validators and static rendering implemented** ([details](#p1-interchange-contracts)); CLI/API wiring and lab persistence of imported briefs pending. |
 | Portal P2 | A few actual reviewed pilot results with independent validation evidence where available, results index, external publication links, replication relationships and corrections. Never manufacture activity or seed fictional empirical findings. |
 | Portal P3 | If there is meaningful adoption, consider optional contributor profiles, search, moderation queues and hosting. First evaluate abuse handling, authentication, data governance and maintenance costs. The personal lab must remain independent and usable offline. |
 
