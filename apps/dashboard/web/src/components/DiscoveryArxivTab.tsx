@@ -42,11 +42,13 @@ import { Badge, EmptyState, HashChip, Modal, Panel, statusTone } from './ui'
 export function DiscoveryArxivTab({
   selectedDomain,
   onSelectDomain,
-  onOpenWorldModelsPreset,
+  onQuickRegisterPreset,
+  registeringPresetId = null,
 }: {
   selectedDomain: string
   onSelectDomain: (domainId: string) => void
-  onOpenWorldModelsPreset: (preset: DomainPreset) => void
+  onQuickRegisterPreset: (preset: DomainPreset) => void | Promise<void>
+  registeringPresetId?: string | null
 }) {
   const { lang, lab, actor: defaultActor, notify, refreshAll } = useLab()
   const navigate = useNavigate()
@@ -317,16 +319,19 @@ export function DiscoveryArxivTab({
           {worldModelsPreset && !worldModelsPreset.registered && (
             <button
               type="button"
-              onClick={() => onOpenWorldModelsPreset(worldModelsPreset)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-800 transition hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-200"
+              disabled={registeringPresetId === worldModelsPreset.id}
+              onClick={() => onQuickRegisterPreset(worldModelsPreset)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-800 transition hover:bg-violet-100 disabled:opacity-50 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-200"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>
-                {t(
-                  lang,
-                  'AI 월드 모델 (JEPA) 분야 등록…',
-                  'Register World Models & JEPA Preset…',
-                )}
+                {registeringPresetId === worldModelsPreset.id
+                  ? t(lang, '등록 중…', 'Adding…')
+                  : t(
+                      lang,
+                      'AI 월드 모델 (JEPA) 바로 추가',
+                      'Add World Models & JEPA',
+                    )}
               </span>
             </button>
           )}

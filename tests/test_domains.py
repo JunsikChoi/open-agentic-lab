@@ -91,6 +91,12 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(project["domain"], "world_models")
         preset = next(item for item in domains.registry(self.store)["presets"] if item["id"] == "world_models")
         self.assertTrue(preset["registered"])
+        # Rationale is optional for personal local labs while safety checks still apply.
+        no_note = domains.register(
+            self.store, dict(next(p for p in domains.DOMAIN_PRESETS if p["id"] == "materials_science")),
+            actor="A", safety_attestation=True, request_id="preset-no-note",
+        )
+        self.assertEqual((no_note["id"], no_note["rationale"]), ("materials_science", ""))
 
     def test_revisions_require_the_current_revision(self):
         self.register()

@@ -502,6 +502,13 @@ class DashboardTests(unittest.TestCase):
         project = self.post("/api/v1/projects", {"title": "JEPA", "domain": "world_models", "actor": "o",
                                                  "question": "Does it transfer?", "request_id": "p"})
         self.assertEqual(project[0], 201)
+        # Registering without rationale is allowed (optional local memo).
+        ms_preset = {k: v for k, v in next(p for p in registry["presets"] if p["id"] == "materials_science").items()
+                     if k not in ("kind", "registered")}
+        ms_status, _, ms_raw = self.post("/api/v1/domains", {
+            **ms_preset, "actor": "operator", "safety_attestation": True, "request_id": "domain-ms-no-note",
+        })
+        self.assertEqual((ms_status, json.loads(ms_raw)["rationale"]), (201, ""))
 
     def test_paper_search_synthesis_triage_and_accept_endpoints(self):
         self.register_world_models()

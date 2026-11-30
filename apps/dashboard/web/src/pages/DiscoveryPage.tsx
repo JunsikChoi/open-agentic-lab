@@ -13,7 +13,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react'
-import { acceptCandidate, fetchDiscovery, fetchMetadata, refreshMetadata, triageCandidate } from '../api'
+import { acceptCandidate, fetchDiscovery, fetchMetadata, refreshMetadata, registerDomain, triageCandidate } from '../api'
 import { useLab } from '../context/LabContext'
 import { domainName, formatDateTime, safeHttpsUrl, statusName, t } from '../i18n'
 import type { CustomDomainDefinition, DomainPreset, EnrichedCandidate, MetadataSummary } from '../types'
@@ -65,6 +65,7 @@ export function DiscoveryPage() {
   const [domainModalOpen, setDomainModalOpen] = useState(false)
   const [domainPreset, setDomainPreset] = useState<DomainPreset | null>(null)
   const [editingDomain, setEditingDomain] = useState<CustomDomainDefinition | null>(null)
+  const [quickRegisteringPresetId, setQuickRegisteringPresetId] = useState<string | null>(null)
 
   // Sync mainTab if URL query changes (e.g. via CommandPalette or sidebar)
   useEffect(() => {
@@ -216,6 +217,39 @@ export function DiscoveryPage() {
     setEditingDomain(null)
     setDomainPreset(preset)
     setDomainModalOpen(true)
+  }
+
+  const quickRegisterPreset = async (preset: DomainPreset, opts?: { jumpToArxiv?: boolean }) => {
+    setQuickRegisteringPresetId(preset.id)
+    try {
+      const saved = await registerDomain({
+        id: preset.id,
+        label_en: preset.label_en,
+        label_ko: preset.label_ko,
+        description: preset.description,
+        default_query: preset.default_query,
+        arxiv_categories: preset.arxiv_categories,
+        actor,
+        safety_attestation: true,
+        revision: 0,
+      })
+      await refreshAll()
+      notify(
+        'success',
+        t(
+          lang,
+          `프리셋 연구 분야 '${saved.label_ko}'가 바로 등록되었습니다.`,
+          `Starter domain '${saved.label_en}' registered.`,
+        ),
+      )
+      if (opts?.jumpToArxiv || mainTab === 'arxiv') {
+        setArxivDomain(saved.id)
+      }
+    } catch (err: any) {
+      notify('error', err?.message ?? t(lang, '프리셋 등록에 실패했습니다.', 'Failed to register preset domain.'))
+    } finally {
+      setQuickRegisteringPresetId(null)
+    }
   }
 
   const openRefineModal = (dom: CustomDomainDefinition) => {
@@ -762,7 +796,8 @@ export function DiscoveryPage() {
         <DiscoveryArxivTab
           selectedDomain={arxivDomain}
           onSelectDomain={setArxivDomain}
-          onOpenWorldModelsPreset={openPresetModal}
+          onQuickRegisterPreset={(preset) => quickRegisterPreset(preset, { jumpToArxiv: true })}
+          registeringPresetId={quickRegisteringPresetId}
         />
       )}
 
@@ -770,7 +805,9 @@ export function DiscoveryPage() {
       {mainTab === 'domains' && (
         <DiscoveryDomainsTab
           onOpenNewDomain={openNewDomainModal}
+          onQuickRegisterPreset={(preset) => quickRegisterPreset(preset)}
           onOpenPreset={openPresetModal}
+          registeringPresetId={quickRegisteringPresetId}
           onOpenRefine={openRefineModal}
           onJumpToArxiv={(domId) => {
             setArxivDomain(domId)

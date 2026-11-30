@@ -205,16 +205,19 @@ def validate_domain(fields: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
-def register(store: Store, fields: dict[str, Any], *, actor: str, rationale: str, safety_attestation: object,
-             request_id: str, expected_revision: int = 0) -> dict[str, Any]:
+def register(store: Store, fields: dict[str, Any], *, actor: str, rationale: str | None = None,
+             safety_attestation: object, request_id: str, expected_revision: int = 0) -> dict[str, Any]:
     """Record the operator's reviewed decision to enable a benign custom research domain."""
     if safety_attestation is not True:
         raise LabError("Attest that this is a benign empirical research domain (safety_attestation: true)")
     document = validate_domain(fields)
     actor = _text(actor, "actor", 120)
-    rationale = _text(rationale, "rationale", 2000)
-    check_benign(rationale, subject="This domain rationale")
-    document.update(actor=actor, rationale=rationale, safety_attestation=True)
+    if rationale is None or (isinstance(rationale, str) and not rationale.strip()):
+        cleaned_rationale = ""
+    else:
+        cleaned_rationale = _text(rationale, "rationale", 2000)
+        check_benign(cleaned_rationale, subject="This domain rationale")
+    document.update(actor=actor, rationale=cleaned_rationale, safety_attestation=True)
     return store.register_domain(document, request_id=request_id, expected_revision=expected_revision)
 
 

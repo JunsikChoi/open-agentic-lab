@@ -444,17 +444,22 @@ def check() -> None:
                         expect(page.get_by_text("Bounded Crossref Bibliographic Lookup")).to_be_visible()
 
                         # ------------------------------------------------------------------
-                        # 5. S3/S4-UI: Custom Domain Preset Registration (world_models)
-                        #    + Sequential Modal Typing + New Study Dropdown Check
+                        # 5. S3/S4-UI: 1-Click Preset Registration (world_models)
+                        #    + Custom Domain Modal Sequential Typing (optional rationale)
+                        #    + New Study Dropdown Check
                         # ------------------------------------------------------------------
                         page.get_by_role("tab", name="Custom Domains").click()
                         expect(page.get_by_text("One-Click Starter Domain Presets")).to_be_visible()
-                        page.get_by_role("button", name="Register World Models & JEPA…").click()
+                        # 1-click preset registration without modal/rationale friction
+                        page.get_by_role("button", name="Add World Models & JEPA", exact=True).click()
+                        expect(page.get_by_text("Registered Custom Domains (1)")).to_be_visible()
+                        expect(page.get_by_text("world_models").first).to_be_visible()
+
+                        # Edit preset via modal confirms sequential typing (zero focus jump) & optional rationale
+                        page.get_by_role("button", name="Edit…").first.click()
                         domain_dialog = page.get_by_role("dialog")
                         expect(domain_dialog).to_be_visible()
                         page.wait_for_timeout(40)
-
-                        # Sequential typing in actor & rationale confirms zero focus jumping
                         actor_field = domain_dialog.locator("#cd-actor")
                         actor_field.click()
                         actor_field.fill("")
@@ -462,17 +467,11 @@ def check() -> None:
                         assert actor_field.input_value() == "e2e-domain-reviewer", (
                             f"Domain modal focus jumped on actor: {actor_field.input_value()!r}"
                         )
-                        rationale_field = domain_dialog.locator("#cd-rationale")
-                        rationale_field.click()
-                        rationale_field.press_sequentially("Benign empirical benchmark comparison on JEPA world models.", delay=5)
-                        assert rationale_field.input_value().endswith("JEPA world models."), (
-                            "Domain modal focus jumped on rationale"
-                        )
+                        # Leave rationale blank (optional), check attestation, submit
                         domain_dialog.locator("input[type='checkbox']").check()
                         domain_dialog.get_by_role("button", name="Register Domain").click()
                         expect(domain_dialog).to_be_hidden()
-                        expect(page.get_by_text("Registered Custom Domains (1)")).to_be_visible()
-                        expect(page.get_by_text("world_models").first).to_be_visible()
+                        expect(page.get_by_text("Registered Custom Domains (2)")).to_be_visible()
 
                         # Confirm world_models appears in New Study modal dropdown
                         page.get_by_role("button", name="New Research Study").click()

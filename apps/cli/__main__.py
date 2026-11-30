@@ -93,7 +93,8 @@ def parser() -> argparse.ArgumentParser:
     for command in (register, synth, synth_triage, synth_accept, provider):
         command.add_argument("--actor", required=command is not provider)
         command.add_argument("--request-id", required=command is not provider)
-    for command in (register, synth_triage, synth_accept):
+    register.add_argument("--reason", default="", help="optional local note for this domain registration")
+    for command in (synth_triage, synth_accept):
         command.add_argument("--reason", required=True)
     commands.add_parser("eval-harness", help="run the offline safeguard evaluation in a disposable lab")
     verify = commands.add_parser("verify-export", help="verify a local export: repeat the synthetic fixture, or check "

@@ -421,7 +421,7 @@ class LabHandler(BaseHTTPRequestHandler):
             if type(revision) is not int:
                 raise BadRequest("Field 'revision' must be an integer.")
             registered = domains.register(
-                self.store, fields, actor=req_str("actor"), rationale=req_str("rationale"),
+                self.store, fields, actor=req_str("actor"), rationale=opt_str("rationale") or "",
                 safety_attestation=body.get("safety_attestation"), request_id=req_id(), expected_revision=revision,
             )
             return self.json({**registered, "kind": "custom"}, status=201)

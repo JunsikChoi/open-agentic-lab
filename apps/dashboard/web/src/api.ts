@@ -132,7 +132,7 @@ export function registerDomain(input: {
   default_query: string
   arxiv_categories: string[]
   actor: string
-  rationale: string
+  rationale?: string
   safety_attestation: boolean
   revision: number
   request_id?: string

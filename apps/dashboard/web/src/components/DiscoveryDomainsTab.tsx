@@ -6,12 +6,16 @@ import { Badge, EmptyState, HashChip, Panel } from './ui'
 
 export function DiscoveryDomainsTab({
   onOpenNewDomain,
+  onQuickRegisterPreset,
   onOpenPreset,
+  registeringPresetId = null,
   onOpenRefine,
   onJumpToArxiv,
 }: {
   onOpenNewDomain: () => void
+  onQuickRegisterPreset: (preset: DomainPreset) => void | Promise<void>
   onOpenPreset: (preset: DomainPreset) => void
+  registeringPresetId?: string | null
   onOpenRefine: (domain: CustomDomainDefinition) => void
   onJumpToArxiv: (domainId: string) => void
 }) {
@@ -40,8 +44,8 @@ export function DiscoveryDomainsTab({
         }
         subtitle={t(
           lang,
-          '프리셋은 자동으로 등록되지 않습니다. 카드를 선택하면 등록 폼이 미리 채워지며, 연구자의 사유 및 안전 서약 확인 후 등록됩니다.',
-          'Presets are never auto-registered. Selecting a preset pre-fills the registration modal for explicit investigator rationale and safety attestation.',
+          '검토 완료된 스타터 프리셋은 사유 입력 없이 버튼 한 번으로 바로 추가할 수 있습니다. 쿼리나 카테고리를 바꾸고 싶으면 커스터마이즈를 누르세요.',
+          'Pre-reviewed starter presets register in one click with no rationale form. Use Customize if you want to adjust the query or categories first.',
         )}
         action={
           <button
@@ -121,24 +125,36 @@ export function DiscoveryDomainsTab({
                       <span>{t(lang, 'arXiv 논문 탐색 열기 →', 'Explore on arXiv →')}</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => onOpenPreset(preset)}
-                      className={`inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition ${
-                        isFeatured
-                          ? 'bg-violet-600 hover:bg-violet-500'
-                          : 'bg-blue-600 hover:bg-blue-500'
-                      }`}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>
-                        {t(
-                          lang,
-                          `${preset.label_ko} 프리셋 등록…`,
-                          `Register ${preset.label_en}…`,
-                        )}
-                      </span>
-                    </button>
+                    <div className="flex w-full items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={registeringPresetId === preset.id}
+                        onClick={() => onQuickRegisterPreset(preset)}
+                        className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition disabled:opacity-50 ${
+                          isFeatured
+                            ? 'bg-violet-600 hover:bg-violet-500'
+                            : 'bg-blue-600 hover:bg-blue-500'
+                        }`}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>
+                          {registeringPresetId === preset.id
+                            ? t(lang, '등록 중…', 'Adding…')
+                            : t(
+                                lang,
+                                `${preset.label_ko} 바로 추가`,
+                                `Add ${preset.label_en}`,
+                              )}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenPreset(preset)}
+                        className="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        {t(lang, '편집…', 'Edit…')}
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -213,7 +229,8 @@ export function DiscoveryDomainsTab({
                       <HashChip hash={dom.sha256} label="SHA-256" />
                     </div>
                     <div className="pt-1 text-[11px] text-slate-500">
-                      {dom.actor} · {formatDateTime(dom.created_at, lang)} — {dom.rationale}
+                      {dom.actor} · {formatDateTime(dom.created_at, lang)}
+                      {dom.rationale ? ` — ${dom.rationale}` : ''}
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">

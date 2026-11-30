@@ -284,15 +284,14 @@ export function CustomDomainModal({
 
           <div>
             <label htmlFor="cd-rationale" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              {t(lang, '등록 / 수정 사유 (Rationale, 필수)', 'Registration / Refinement Rationale (Required)')}
+              {t(lang, '메모 (선택)', 'Note (Optional)')}
             </label>
             <input
               id="cd-rationale"
-              required
               maxLength={1000}
               value={rationale}
               onChange={(e) => setRationale(e.target.value)}
-              placeholder={t(lang, '예: 잠재 예측 월드 모델 실증 문헌 탐색을 위해 추가', 'e.g., Added for empirical literature exploration on latent world models')}
+              placeholder={t(lang, '필요 시 간단한 메모를 남기세요 (비워두어도 됩니다)', 'Optional local note (leave blank if not needed)')}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
             />
           </div>

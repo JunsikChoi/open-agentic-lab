@@ -789,8 +789,10 @@ export function SettingsPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               {(builtinDomains.length > 0 ? builtinDomains.map((d) => d.id) : lab?.domains ?? []).map((d) => (
-                <Badge key={d} tone="info" className="max-w-full whitespace-normal break-words">
-                  {domainName(d, lang, lab?.domain_registry)} · <span className="font-mono text-[10px] opacity-80">{d}</span>
+                <Badge key={d} tone="info" className="max-w-full flex-wrap whitespace-normal break-words">
+                  <span>{domainName(d, lang, lab?.domain_registry)}</span>
+                  <span className="opacity-60">·</span>
+                  <span className="break-all font-mono text-[10px] opacity-80">{d}</span>
                 </Badge>
               ))}
             </div>
@@ -803,8 +805,10 @@ export function SettingsPage() {
               </div>
               <div className="flex flex-wrap gap-2">
                 {customDomains.map((d) => (
-                  <Badge key={d.id} tone="verified" className="max-w-full whitespace-normal break-words">
-                    {lang === 'ko' ? d.label_ko : d.label_en} · <span className="font-mono text-[10px] opacity-80">{d.id} (r{d.revision})</span>
+                  <Badge key={d.id} tone="verified" className="max-w-full flex-wrap whitespace-normal break-words">
+                    <span>{lang === 'ko' ? d.label_ko : d.label_en}</span>
+                    <span className="opacity-60">·</span>
+                    <span className="break-all font-mono text-[10px] opacity-80">{d.id} (r{d.revision})</span>
                   </Badge>
                 ))}
               </div>
