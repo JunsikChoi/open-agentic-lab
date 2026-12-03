@@ -1,6 +1,6 @@
 # ODS v1.0 CI patch proposal (HumanGate)
 
-**Status:** Proposed. A human must apply it (`oal-qbo.10`, Phase 4 Portal & Governance).
+**Status:** Applied (`main`, after explicit human approval). Both `.github/workflows/verify.yml` and local `harness.yaml` now enforce these ODS checks.
 **Why a proposal:** `harness.yaml` and `.github/workflows/**` are protected paths. Coding agents must not edit
 them directly (see `AGENTS.md`), so this document holds the exact change for a human to review and apply.
 

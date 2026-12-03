@@ -15,6 +15,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Test the checkout
         run: make check
+      - name: Verify ODS design tokens (drift + WCAG contrast contracts)
+        run: python scripts/build_tokens.py --check
+      - name: Lint ODS design-token governance
+        run: python scripts/check_design_tokens.py
       - name: Verify distribution
         run: |
           python -m pip wheel . --no-deps --wheel-dir "$RUNNER_TEMP/dist"
@@ -25,6 +29,21 @@ jobs:
           consumer/bin/oal candidates --domain hydrology
           consumer/bin/python -m apps.portal "$RUNNER_TEMP/public-catalogue"
           consumer/bin/python -c 'from workers.fixture import run_fixture; assert run_fixture()["metrics"]["baseline_mae"] == 1.7'
+  dashboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/dashboard/web/package-lock.json
+      - name: Install dashboard dependencies
+        run: npm --prefix apps/dashboard/web ci
+      - name: Type-check the dashboard
+        run: npm --prefix apps/dashboard/web run typecheck
+      - name: Run the ODS Vitest suite
+        run: npm --prefix apps/dashboard/web test
   browser:
     runs-on: ubuntu-24.04
     steps:
