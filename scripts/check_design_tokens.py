@@ -101,11 +101,55 @@ REMOTE_ASSET_RES = (
     re.compile(rf"<script\b[^>]*?\bsrc\s*=\s*['\"]?{_REMOTE}", re.I | re.S),
 )
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
-PORTAL_IMPORT_RE = re.compile(
-    r"\A\s*(?:@charset\s+[^;]+;\s*|@import\s+[^;]+;\s*)*"
-    r"@import\s+(?:url\(\s*)?['\"]\./tokens\.css['\"]\s*\)?\s*;"
-)
+PORTAL_CHARSET_RE = re.compile(r"@charset\s+(['\"])[^'\"\n]+\1", re.I)
+PORTAL_IMPORT_RE = re.compile(r"@import\s+(?:url\(\s*)?(['\"])\./tokens\.css\1\s*\)?", re.I)
 CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+
+
+def _has_portal_tokens_import(css: str) -> bool:
+    """Return True iff the CSS preamble has an active top-level `@import "./tokens.css";`."""
+    i, n = 0, len(css)
+    buf: list[str] = []
+    statements: list[str] = []
+    quote: str | None = None
+    while i < n:
+        ch = css[i]
+        if quote is not None:
+            buf.append(ch)
+            if ch == "\\" and i + 1 < n:
+                i += 1
+                buf.append(css[i])
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and css[i + 1] == "*":
+            end = css.find("*/", i + 2)
+            if end == -1:
+                break
+            i = end + 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+        elif ch == "{":
+            break
+        elif ch == ";":
+            stmt = "".join(buf).strip()
+            buf.clear()
+            if stmt:
+                statements.append(stmt)
+        else:
+            buf.append(ch)
+        i += 1
+    for stmt in statements:
+        if PORTAL_CHARSET_RE.fullmatch(stmt):
+            continue
+        if not re.match(r"@import\b", stmt, re.I):
+            return False
+        if PORTAL_IMPORT_RE.fullmatch(stmt):
+            return True
+    return False
 
 
 @dataclass(frozen=True, order=True)
@@ -258,10 +302,7 @@ def check(root: Path) -> list[Violation]:
 
     portal = root / PORTAL_CSS
     if portal in files:
-        # Active top-level @import only: strip comments and require it in the CSS preamble before any `{`.
-        active = CSS_COMMENT_RE.sub("", portal.read_text(encoding="utf-8"))
-        preamble = active.split("{", 1)[0]
-        if not PORTAL_IMPORT_RE.match(preamble):
+        if not _has_portal_tokens_import(portal.read_text(encoding="utf-8")):
             message = 'portal.css must @import "./tokens.css" (shared ODS tokens)'
             violations.append(Violation(PORTAL_CSS.as_posix(), 1, "portal-import", message))
     return sorted(set(violations))

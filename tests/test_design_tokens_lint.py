@@ -261,8 +261,10 @@ class FixtureTestCase(unittest.TestCase):
     def test_commented_out_portal_import_fails_closed(self) -> None:
         self.write("apps/portal/portal.css", '/* @import "./tokens.css"; */\nbody { color: var(--portal-ink) }\n')
         self.assert_violation("apps/portal/portal.css", 1, "portal-import")
-        # An @import inside a CSS string/ruleset must not satisfy the top-level import rule.
+        # An @import inside a CSS string/ruleset or inside another quoted @import URL must not pass.
         self.write("apps/portal/portal.css", 'body { content: \'@import "./tokens.css";\'; }\n')
+        self.assert_violation("apps/portal/portal.css", 1, "portal-import")
+        self.write("apps/portal/portal.css", '@import \'./theme; @import "./tokens.css";.css\';\n')
         self.assert_violation("apps/portal/portal.css", 1, "portal-import")
         self.write("apps/portal/portal.css", '/* tokens */\n@import "./tokens.css";\n')
         self.assertEqual(self.run_lint().returncode, 0)
