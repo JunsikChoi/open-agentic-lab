@@ -1,11 +1,12 @@
-import React, { useState } from 'react'
-import { AlertTriangle, CheckCircle2, ExternalLink, FileJson, ShieldCheck, Upload } from 'lucide-react'
+import { useRef, useState } from 'react'
+import type { ChangeEvent, FormEvent } from 'react'
+import { CheckCircle2, ExternalLink, FileJson, ShieldCheck, Upload } from 'lucide-react'
 import { importPublicBrief } from '../api'
 import { useLab } from '../context/LabContext'
 import { domainName, safeHttpsUrl, t } from '../i18n'
-import type { EnrichedCandidate, ImportedPublicBriefResult } from '../types'
+import type { EnrichedCandidate, ImportedPublicBriefResult, Lang } from '../types'
 import { FeasibilityChart } from './Charts'
-import { Badge, HashChip, Panel } from './ui'
+import { AlertBanner, Badge, Button, FormField, HashChip, Panel, Surface, TextArea } from '../design-system'
 
 const RELATION_LABEL: Record<string, { ko: string; en: string; tone: 'verified' | 'info' | 'attention' }> = {
   identical_to_installed: { ko: '설치된 카탈로그와 동일', en: 'Identical to Installed', tone: 'verified' },
@@ -14,68 +15,165 @@ const RELATION_LABEL: Record<string, { ko: string; en: string; tone: 'verified' 
   older_than_installed: { ko: '설치된 버전보다 이전 리비전', en: 'Older than Installed', tone: 'attention' },
 }
 
-export function DiscoveryImportTab({
-  sampleCandidate,
-}: {
-  sampleCandidate?: EnrichedCandidate | null
-}) {
-  const { lang, lab, notify } = useLab()
+const SECTION_LABEL = 'ods-caption uppercase tracking-wider text-fg-muted'
+
+function briefEnvelope(c: EnrichedCandidate) {
+  return {
+    schema_version: 1,
+    kind: 'public_problem_brief',
+    id: c.id,
+    domain: c.domain,
+    status: c.status,
+    title: c.title,
+    question: c.question,
+    summary: c.summary,
+    known_gap: c.known_gap,
+    validation: c.validation,
+    resource_estimate: c.resource_estimate,
+    uncertainty: c.uncertainty,
+    source_title: c.source_title,
+    source_url: c.source_url,
+    source_id: c.source_id,
+    source_date: c.source_date,
+    source_status: c.source_status,
+    data_url: c.data_url,
+    additional_data_urls: c.additional_data_urls,
+    score: c.score,
+    score_label: c.score_label,
+    criteria: c.criteria,
+    revision: c.revision,
+    sha256: c.sha256,
+    catalogued_on: c.catalogued_on,
+  }
+}
+
+function ValidationReport({ result, lang }: { result: ImportedPublicBriefResult; lang: Lang }) {
+  const { lab } = useLab()
+  const relInfo = RELATION_LABEL[result.relation] ?? { ko: result.relation, en: result.relation, tone: 'info' as const }
+  const brief = result.brief
+  const sourceUrl = safeHttpsUrl(brief.source_url)
+  const dataUrl = safeHttpsUrl(brief.data_url)
+  return (
+    <Panel
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-intent-verified-fg" />
+          <span>{t(lang, '데이터 전용 브리프 검증 결과', 'Data-Only Brief Validation Report')}</span>
+          <Badge tone={relInfo.tone}>{relInfo[lang]}</Badge>
+        </span>
+      }
+      subtitle={`${brief.id} · rev ${brief.revision}${
+        result.installed_revision != null ? ` · ${t(lang, '설치된 리비전', 'installed rev')} ${result.installed_revision}` : ''
+      }`}
+    >
+      <div className="space-y-5">
+        {/* Isolation guarantees: each literal stays in its own element. */}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-intent-verified-border bg-intent-verified-bg p-3">
+          <Badge tone="verified" className="font-mono">data_only: {String(result.data_only)}</Badge>
+          <Badge tone="verified" className="font-mono">permissions_granted: [{result.permissions_granted.length}]</Badge>
+          <Badge tone="verified" className="font-mono">executable_content: {result.executable_content}</Badge>
+          <Badge tone="info" className="max-w-full whitespace-normal! break-words">
+            {t(lang, '필수 연구자 검토', 'Required review')}: {result.required_review.join(', ')}
+          </Badge>
+        </div>
+
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="info" className="max-w-full whitespace-normal! break-words">
+              {domainName(brief.domain, lang, lab?.domain_registry)}
+            </Badge>
+            <HashChip hash={brief.sha256} label="SHA-256" />
+            <span className="ods-mono-data text-fg-muted">catalogued: {brief.catalogued_on}</span>
+          </div>
+
+          <div>
+            {/* Untrusted portal text is rendered as escaped React text only. */}
+            <h3 className="break-words ods-title-md text-fg-primary">{brief.title}</h3>
+            <Surface layer={2} className="mt-1.5 p-3">
+              <p className="break-words ods-body-sm text-fg-primary">{brief.question}</p>
+            </Surface>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <h4 className={SECTION_LABEL}>{t(lang, '요약', 'Summary')}</h4>
+              <p className="mt-0.5 break-words ods-body-sm text-fg-secondary">{brief.summary}</p>
+            </div>
+            <div>
+              <h4 className={SECTION_LABEL}>{t(lang, '알려진 연구 공백', 'Known Gap')}</h4>
+              <p className="mt-0.5 break-words ods-body-sm text-fg-secondary">{brief.known_gap}</p>
+            </div>
+          </div>
+
+          <Surface layer={2} padded>
+            <FeasibilityChart criteria={brief.criteria} score={brief.score} lang={lang} />
+          </Surface>
+
+          <div className="flex flex-wrap items-center gap-3 ods-body-sm">
+            {sourceUrl ? (
+              <a
+                href={sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-w-0 items-center gap-1 break-words text-accent hover:underline"
+              >
+                <span>{brief.source_title}</span>
+                <ExternalLink aria-hidden="true" className="h-3 w-3 shrink-0" />
+              </a>
+            ) : (
+              <span className="break-words text-fg-secondary">{brief.source_title}</span>
+            )}
+            {dataUrl && (
+              <a
+                href={dataUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 ods-mono-data text-fg-secondary hover:underline"
+              >
+                <span>{t(lang, '데이터 출처', 'Data URL')}</span>
+                <ExternalLink aria-hidden="true" className="h-3 w-3" />
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+    </Panel>
+  )
+}
+
+export function DiscoveryImportTab({ sampleCandidate }: { sampleCandidate?: EnrichedCandidate | null }) {
+  const { lang, notify } = useLab()
   const [rawJson, setRawJson] = useState('')
   const [validating, setValidating] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [result, setResult] = useState<ImportedPublicBriefResult | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
 
-  const handleLoadSample = () => {
-    if (!sampleCandidate) return
-    const briefEnvelope = {
-      schema_version: 1,
-      kind: 'public_problem_brief',
-      id: sampleCandidate.id,
-      domain: sampleCandidate.domain,
-      status: sampleCandidate.status,
-      title: sampleCandidate.title,
-      question: sampleCandidate.question,
-      summary: sampleCandidate.summary,
-      known_gap: sampleCandidate.known_gap,
-      validation: sampleCandidate.validation,
-      resource_estimate: sampleCandidate.resource_estimate,
-      uncertainty: sampleCandidate.uncertainty,
-      source_title: sampleCandidate.source_title,
-      source_url: sampleCandidate.source_url,
-      source_id: sampleCandidate.source_id,
-      source_date: sampleCandidate.source_date,
-      source_status: sampleCandidate.source_status,
-      data_url: sampleCandidate.data_url,
-      additional_data_urls: sampleCandidate.additional_data_urls,
-      score: sampleCandidate.score,
-      score_label: sampleCandidate.score_label,
-      criteria: sampleCandidate.criteria,
-      revision: sampleCandidate.revision,
-      sha256: sampleCandidate.sha256,
-      catalogued_on: sampleCandidate.catalogued_on,
-    }
-    setRawJson(JSON.stringify(briefEnvelope, null, 2))
+  const resetReport = () => {
     setErr(null)
     setResult(null)
   }
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLoadSample = () => {
+    if (!sampleCandidate) return
+    setRawJson(JSON.stringify(briefEnvelope(sampleCandidate), null, 2))
+    resetReport()
+  }
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     try {
-      const text = await file.text()
-      setRawJson(text)
-      setErr(null)
-      setResult(null)
+      setRawJson(await file.text())
+      resetReport()
     } catch {
       setErr(t(lang, '선택한 JSON 파일을 읽을 수 없습니다.', 'Could not read selected JSON file.'))
     }
   }
 
-  const handleValidate = async (e: React.FormEvent) => {
+  const handleValidate = async (e: FormEvent) => {
     e.preventDefault()
-    setErr(null)
-    setResult(null)
+    resetReport()
     let parsed: unknown
     try {
       parsed = JSON.parse(rawJson)
@@ -89,8 +187,7 @@ export function DiscoveryImportTab({
     }
     setValidating(true)
     try {
-      const report = await importPublicBrief(parsed as Record<string, unknown>)
-      setResult(report)
+      setResult(await importPublicBrief(parsed as Record<string, unknown>))
       notify(
         'success',
         t(lang, '공개 브리프 검증 완료 (데이터 전용, 권한 부여 없음).', 'Public brief validated (data-only, zero permissions granted).'),
@@ -102,17 +199,15 @@ export function DiscoveryImportTab({
     }
   }
 
-  const relInfo = result
-    ? RELATION_LABEL[result.relation] ?? { ko: result.relation, en: result.relation, tone: 'info' as const }
-    : null
-
   return (
     <div className="space-y-5">
       <Panel
         title={
           <span className="flex items-center gap-2">
-            <FileJson className="h-4 w-4 text-emerald-500" />
-            <span>{t(lang, '공개 문제 브리프 검증 · 가져오기 (Portal P1)', 'Validate & Import Public Problem Brief (Portal P1)')}</span>
+            <FileJson aria-hidden="true" className="h-4 w-4 shrink-0 text-intent-verified-fg" />
+            <span className="break-words">
+              {t(lang, '공개 문제 브리프 검증 · 가져오기 (Portal P1)', 'Validate & Import Public Problem Brief (Portal P1)')}
+            </span>
           </span>
         }
         subtitle={t(
@@ -122,169 +217,64 @@ export function DiscoveryImportTab({
         )}
         action={
           sampleCandidate ? (
-            <button
-              type="button"
-              onClick={handleLoadSample}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
+            <Button size="sm" variant="secondary" onClick={handleLoadSample}>
               {t(lang, '현재 카탈로그 샘플 불러오기', 'Load Installed Sample Brief')}
-            </button>
+            </Button>
           ) : undefined
         }
       >
         <form onSubmit={handleValidate} className="space-y-4">
-          {err && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
-            >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="min-w-0 break-words">{err}</span>
-            </div>
-          )}
+          {err && <AlertBanner tone="danger">{err}</AlertBanner>}
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="import-brief-json" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              {t(lang, '공개 문제 브리프 JSON (schema_version: 1)', 'Public Problem Brief JSON (schema_version: 1)')}
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-              <Upload className="h-3.5 w-3.5" />
-              <span>{t(lang, '.json 파일 불러오기', 'Upload .json File')}</span>
-              <input type="file" accept=".json,application/json" onChange={handleFileChange} className="sr-only" />
-            </label>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleFileChange}
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+            />
+            <Button size="sm" variant="outline" leftIcon={<Upload className="h-3.5 w-3.5" />} onClick={() => fileRef.current?.click()}>
+              {t(lang, '.json 파일 불러오기', 'Upload .json File')}
+            </Button>
           </div>
 
-          <textarea
-            id="import-brief-json"
-            rows={10}
-            required
-            value={rawJson}
-            onChange={(e) => setRawJson(e.target.value)}
-            placeholder='{"schema_version": 1, "kind": "public_problem_brief", ...}'
-            className="w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs leading-5 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-          />
+          <FormField
+            label={t(lang, '공개 문제 브리프 JSON (schema_version: 1)', 'Public Problem Brief JSON (schema_version: 1)')}
+            hint={t(
+              lang,
+              '마크업·스크립트·로컬 경로·SHA-256 불일치·허용 범위 외 분야는 서버에서 거부됩니다.',
+              'Markup, scripts, local paths, SHA-256 mismatches and out-of-scope domains are rejected by the server.',
+            )}
+          >
+            <TextArea
+              id="import-brief-json"
+              mono
+              rows={10}
+              required
+              value={rawJson}
+              onChange={(e) => setRawJson(e.target.value)}
+              placeholder='{"schema_version": 1, "kind": "public_problem_brief", ...}'
+            />
+          </FormField>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-500">
-              {t(
-                lang,
-                '마크업·스크립트·로컬 경로·SHA-256 불일치·허용 범위 외 분야는 서버에서 거부됩니다.',
-                'Markup, scripts, local paths, SHA-256 mismatches and out-of-scope domains are rejected by the server.',
-              )}
-            </span>
-            <button
+          <div className="flex justify-end">
+            <Button
               type="submit"
-              disabled={validating || !rawJson.trim()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
+              variant="primary"
+              loading={validating}
+              disabled={!rawJson.trim()}
+              leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
             >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>{validating ? t(lang, '검증 중…', 'Validating…') : t(lang, '데이터 전용 검증 실행', 'Validate Brief (Data-Only)')}</span>
-            </button>
+              {t(lang, '데이터 전용 검증 실행', 'Validate Brief (Data-Only)')}
+            </Button>
           </div>
         </form>
       </Panel>
 
-      {/* Validation Report */}
-      {result && relInfo && (
-        <Panel
-          title={
-            <div className="flex flex-wrap items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-              <span>{t(lang, '데이터 전용 브리프 검증 결과', 'Data-Only Brief Validation Report')}</span>
-              <Badge tone={relInfo.tone}>{relInfo[lang]}</Badge>
-            </div>
-          }
-          subtitle={`${result.brief.id} · rev ${result.brief.revision}${
-            result.installed_revision != null
-              ? ` · ${t(lang, '설치된 리비전', 'installed rev')} ${result.installed_revision}`
-              : ''
-          }`}
-        >
-          <div className="space-y-5">
-            {/* Security / Isolation Guarantee Strip */}
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs dark:border-emerald-900 dark:bg-emerald-950/30">
-              <Badge tone="verified">data_only: {String(result.data_only)}</Badge>
-              <Badge tone="verified">
-                permissions_granted: [{result.permissions_granted.length}]
-              </Badge>
-              <Badge tone="verified">executable_content: {result.executable_content}</Badge>
-              <Badge tone="info" className="max-w-full whitespace-normal break-words">
-                {t(lang, '필수 연구자 검토', 'Required review')}: {result.required_review.join(', ')}
-              </Badge>
-            </div>
-
-            {/* Brief Preview (pure escaped text) */}
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="info" className="max-w-full whitespace-normal break-words">
-                  {domainName(result.brief.domain, lang, lab?.domain_registry)}
-                </Badge>
-                <HashChip hash={result.brief.sha256} label="SHA-256" />
-                <span className="font-mono text-xs text-slate-500">catalogued: {result.brief.catalogued_on}</span>
-              </div>
-
-              <div>
-                <h3 className="break-words text-base font-bold text-slate-900 dark:text-white">
-                  {result.brief.title}
-                </h3>
-                <p className="mt-1.5 break-words rounded-lg border border-blue-200/70 bg-blue-50/40 p-3 text-xs leading-5 text-slate-800 dark:border-blue-900/60 dark:bg-blue-950/25 dark:text-slate-200">
-                  {result.brief.question}
-                </p>
-              </div>
-
-              <div className="grid gap-3 text-xs sm:grid-cols-2">
-                <div>
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    {t(lang, '요약', 'Summary')}
-                  </div>
-                  <p className="mt-0.5 break-words leading-5 text-slate-600 dark:text-slate-300">
-                    {result.brief.summary}
-                  </p>
-                </div>
-                <div>
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    {t(lang, '알려진 연구 공백', 'Known Gap')}
-                  </div>
-                  <p className="mt-0.5 break-words leading-5 text-slate-600 dark:text-slate-300">
-                    {result.brief.known_gap}
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
-                <FeasibilityChart criteria={result.brief.criteria} score={result.brief.score} lang={lang} />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                {safeHttpsUrl(result.brief.source_url) ? (
-                  <a
-                    href={safeHttpsUrl(result.brief.source_url)!}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
-                  >
-                    <span>{result.brief.source_title}</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                ) : (
-                  <span className="font-medium text-slate-600 dark:text-slate-300">{result.brief.source_title}</span>
-                )}
-                {safeHttpsUrl(result.brief.data_url) && (
-                  <a
-                    href={safeHttpsUrl(result.brief.data_url)!}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 hover:underline dark:text-slate-300"
-                  >
-                    <span>{t(lang, '데이터 출처', 'Data URL')}</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
-            </div>
-          </div>
-        </Panel>
-      )}
+      {result && <ValidationReport result={result} lang={lang} />}
     </div>
   )
 }
