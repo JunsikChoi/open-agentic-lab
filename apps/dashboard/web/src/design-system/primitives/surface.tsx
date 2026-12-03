@@ -292,7 +292,7 @@ export function HashChip({
       : 'border-border-default bg-surface-2 text-fg-secondary hover:border-border-strong hover:bg-surface-subtle hover:text-fg-primary'
 
   return (
-    <span className="inline-flex items-center">
+    <span className="relative inline-flex items-center">
       <button
         type="button"
         onClick={() => void copy()}
