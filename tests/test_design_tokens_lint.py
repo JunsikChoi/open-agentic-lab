@@ -266,6 +266,10 @@ class FixtureTestCase(unittest.TestCase):
         self.assert_violation("apps/portal/portal.css", 1, "portal-import")
         self.write("apps/portal/portal.css", '@import \'./theme; @import "./tokens.css";.css\';\n')
         self.assert_violation("apps/portal/portal.css", 1, "portal-import")
+        self.write("apps/portal/portal.css", '@im/**/port "./tokens.css";\n')
+        self.assert_violation("apps/portal/portal.css", 1, "portal-import")
+        self.write("apps/portal/portal.css", '@import url(foo\\; @import "./tokens.css";);\n')
+        self.assert_violation("apps/portal/portal.css", 1, "portal-import")
         self.write("apps/portal/portal.css", '/* tokens */\n@import "./tokens.css";\n')
         self.assertEqual(self.run_lint().returncode, 0)
 

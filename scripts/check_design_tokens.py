@@ -112,6 +112,7 @@ def _has_portal_tokens_import(css: str) -> bool:
     buf: list[str] = []
     statements: list[str] = []
     quote: str | None = None
+    paren_depth = 0
     while i < n:
         ch = css[i]
         if quote is not None:
@@ -123,18 +124,32 @@ def _has_portal_tokens_import(css: str) -> bool:
                 quote = None
             i += 1
             continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(ch)
+            i += 1
+            buf.append(css[i])
+            i += 1
+            continue
         if ch == "/" and i + 1 < n and css[i + 1] == "*":
             end = css.find("*/", i + 2)
             if end == -1:
                 break
+            # Preserve token separation: `@im/**/port` is two tokens, never `@import`.
+            buf.append(" ")
             i = end + 2
             continue
         if ch in ("'", '"'):
             quote = ch
             buf.append(ch)
-        elif ch == "{":
+        elif ch == "(":
+            paren_depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            paren_depth = max(0, paren_depth - 1)
+            buf.append(ch)
+        elif ch == "{" and paren_depth == 0:
             break
-        elif ch == ";":
+        elif ch == ";" and paren_depth == 0:
             stmt = "".join(buf).strip()
             buf.clear()
             if stmt:
