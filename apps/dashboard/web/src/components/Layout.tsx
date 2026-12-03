@@ -179,6 +179,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
               {editingActor ? (
                 <form
                   className="mt-1.5 flex flex-col gap-1.5"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      stopEditingActor()
+                    }
+                  }}
                   onSubmit={(e) => {
                     e.preventDefault()
                     // Never submit a blank actor: LabContext would silently fall back to "investigator".
@@ -191,13 +198,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   <TextInput
                     value={actorDraft}
                     onChange={(e) => setActorDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        stopEditingActor()
-                      }
-                    }}
                     maxLength={120}
                     autoFocus
                     invalid={!actorDraftValid}

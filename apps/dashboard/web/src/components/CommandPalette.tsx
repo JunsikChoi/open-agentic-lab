@@ -56,8 +56,6 @@ function PaletteDialog({
   const { lang, setLang, theme, toggleTheme, workspace, refreshAll } = useLab()
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
-  // Selection is keyed by stable item id so late candidate inserts never move the highlight.
-  const [activeId, setActiveId] = useState<string | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const baseId = useId()
@@ -84,8 +82,13 @@ function PaletteDialog({
     [projects, candidates, lang, theme, navigate, onOpenCreateProject, toggleTheme, setLang, refreshAll],
   )
   const filtered = useMemo(() => filterPaletteItems(allItems, query), [allItems, query])
+  // Pin selection by stable item id from the very first render (and on query change) so late candidate inserts never shift it.
+  const [activeId, setActiveId] = useState<string | null>(() => filtered[0]?.id ?? null)
   const foundIndex = activeId === null ? -1 : filtered.findIndex((item) => item.id === activeId)
   const safeIndex = foundIndex >= 0 ? foundIndex : 0
+  useEffect(() => {
+    if (foundIndex === -1 && filtered.length > 0) setActiveId(filtered[0].id)
+  }, [foundIndex, filtered])
   const moveActive = (delta: number) => {
     if (filtered.length === 0) return
     const next = filtered[(safeIndex + delta + filtered.length) % filtered.length]
@@ -155,8 +158,9 @@ function PaletteDialog({
             aria-activedescendant={filtered.length > 0 ? optionId(safeIndex) : undefined}
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value)
-              setActiveId(null)
+              const nextQuery = e.target.value
+              setQuery(nextQuery)
+              setActiveId(filterPaletteItems(allItems, nextQuery)[0]?.id ?? null)
             }}
             placeholder={t(
               lang,

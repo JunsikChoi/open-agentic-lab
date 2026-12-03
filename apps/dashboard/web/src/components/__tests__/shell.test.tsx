@@ -290,22 +290,19 @@ describe('CreateProjectModal', () => {
 describe('Red-team regressions', () => {
   const selected = (palette: HTMLElement) => within(palette).getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')
 
-  it('keeps the highlighted palette item when candidates load ahead of it', async () => {
+  it('keeps the initial page highlight when candidates load in a zero-project workspace', async () => {
     const pending = deferred<{ items: EnrichedCandidate[]; nextCursor: string | null }>()
     vi.mocked(fetchDiscovery).mockReturnValue(pending.promise)
-    const { user } = renderShell()
+    vi.mocked(useLab).mockReturnValue(labValue({ workspace: { projects: [], inputs: [], runs: [], counts: { projects: 0, inputs: 0, runs: 0 } } }) as unknown as ReturnType<typeof useLab>)
+    const { user } = renderShell('/activity')
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const palette = screen.getByRole('dialog', { name: 'Quick Search & Command Palette' })
-    await user.keyboard('{ArrowDown}{ArrowDown}')
-    expect(selected(palette)).toHaveTextContent('Discovery & Candidate Triage')
-    await act(async () => {
-      pending.resolve({ items: [candidate], nextCursor: null })
-      await pending.promise
-    })
+    expect(selected(palette)).toHaveTextContent('Workspace Overview')
+    await act(async () => { pending.resolve({ items: [candidate], nextCursor: null }); await pending.promise })
     expect(within(palette).getByText('Snowmelt timing shift')).toBeInTheDocument()
-    expect(selected(palette)).toHaveTextContent('Discovery & Candidate Triage')
+    expect(selected(palette)).toHaveTextContent('Workspace Overview')
     await user.keyboard('{Enter}')
-    expect(screen.getByTestId('location')).toHaveTextContent(/^\/discover$/)
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
   })
 
   it('renders a malformed project URL without crashing the breadcrumb', () => {
@@ -368,7 +365,10 @@ describe('Red-team regressions', () => {
 
     await user.click(screen.getByRole('button', { name: 'Edit' }))
     expect(screen.getByRole('textbox', { name: 'Investigator name' })).toHaveValue('local-tester')
-    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    screen.getByRole('button', { name: 'Cancel' }).focus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox', { name: 'Investigator name' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveFocus()
     await user.click(screen.getByRole('button', { name: 'Edit' }))
     const again = screen.getByRole('textbox', { name: 'Investigator name' })
     await user.clear(again)
