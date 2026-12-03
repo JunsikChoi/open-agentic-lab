@@ -220,8 +220,8 @@ def check_contrast(tokens: dict) -> list[ContrastResult]:
         if (
             isinstance(raw_min, bool)
             or not isinstance(raw_min, (int, float))
+            or not (1.0 <= raw_min <= 21.0)
             or not math.isfinite(raw_min)
-            or not 1.0 <= float(raw_min) <= 21.0
         ):
             raise TokenError(
                 f"contrast contract min_ratio must be a finite number between 1.0 and 21.0, got {raw_min!r}"

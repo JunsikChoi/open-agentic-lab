@@ -151,7 +151,7 @@ class ContrastTests(TokenBuildTestCase):
         self.assertIn("unknown token 'fg-ghost'", err)
 
     def test_invalid_contrast_thresholds_are_refused(self) -> None:
-        for bad in (False, True, 0, 0.5, -4.5, 21.5, "4.5", None):
+        for bad in (False, True, 0, 0.5, -4.5, 21.5, 10**309, "4.5", None):
             with self.subTest(min_ratio=bad):
                 doc = _repo_tokens()
                 doc["semantic"]["light"]["fg-primary"] = doc["semantic"]["light"]["bg-canvas"]
