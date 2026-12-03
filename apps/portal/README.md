@@ -17,7 +17,14 @@ detail, results and contribution URLs remain available; their Korean siblings
 end in `.ko.html`. Both languages link to the same versioned source JSON.
 All navigation works offline. Following an external source link opens that site.
 
-The builder reads the bundled, release-pinned public candidates and stylesheet.
+The home and contribution pages carry one English agent setup prompt (the same
+text on both editions) with an optional copy button; `portal.js` also adds a
+Light/Dark toggle. Without JavaScript both controls stay hidden and the pages
+remain fully readable. The site ships its own `fonts/` (Pretendard and JetBrains
+Mono, SIL OFL 1.1) and makes no external requests.
+
+The builder reads the bundled, release-pinned public candidates, stylesheets,
+`portal.js` and the Control Room's packaged offline fonts.
 It refuses to replace any existing output directory. Private projects, reviewer
 notes, credentials and run artifacts have no input path into the site. The
 current results index is empty. See [the portal design](../../docs/COMMUNITY_PORTAL.md)

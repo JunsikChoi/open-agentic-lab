@@ -95,6 +95,27 @@ class PortalLanguagesTests(unittest.TestCase):
         self.assertIn("0 reviewed entries", (self.public / "results.html").read_text())
 
 
+    def test_one_english_setup_prompt_on_both_editions_and_none_on_candidate_pages(self):
+        from html import escape
+
+        from apps.portal.build import AGENT_SETUP_PROMPT
+
+        block = f'<code id="agent-setup-prompt">{escape(AGENT_SETUP_PROMPT)}</code>'
+        self.assertTrue(AGENT_SETUP_PROMPT.isascii())
+        for name in ("index.html", "index.en.html", "contribute.ko.html", "contribute.html"):
+            with self.subTest(page=name):
+                text = (self.public / name).read_text(encoding="utf-8")
+                self.assertEqual(text.count(block), 1)
+                self.assertIn('data-copy-target="agent-setup-prompt"', text)
+                self.assertIn('aria-live="polite"', text)
+        for row in candidates():
+            for suffix in (".ko.html", ".html"):
+                with self.subTest(brief=row["id"], suffix=suffix):
+                    text = (self.public / (row["id"] + suffix)).read_text(encoding="utf-8")
+                    for marker in ("data-copy-target", "<pre", "agent-setup-prompt"):
+                        self.assertNotIn(marker, text)
+
+
 class PortalResultLanguagesTests(unittest.TestCase):
     """Result pages follow the same language pairing as the catalogue (invented public-only fixtures)."""
 

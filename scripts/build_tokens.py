@@ -7,7 +7,8 @@ light and dark modes against its WCAG 2.2 ``min_ratio``, and emits:
 
 * ``apps/dashboard/web/src/styles/tokens.css`` — CSS custom properties, a Tailwind v4
   ``@theme inline`` colour mapping, the 9-step typography classes and ``.ods-demo-hatch``;
-* ``apps/portal/tokens.css`` — the shared editorial portal variables.
+* ``apps/portal/tokens.css`` — the portal variables (legacy editorial names plus the ODS semantic
+  aliases), with Dark emitted for both the OS preference and the ``data-theme`` toggle.
 
 Usage::
 
@@ -369,21 +370,73 @@ def render_dashboard_css(tokens: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+# Portal v2 aliases: the shared ODS semantic roles re-exported under the portal namespace so the
+# static portal and the local Control Room render from the same Light/Dark values.
+PORTAL_ALIASES = (
+    ("canvas", "bg-canvas"),
+    ("surface-1", "bg-surface-1"),
+    ("surface-2", "bg-surface-2"),
+    ("surface-subtle", "bg-surface-subtle"),
+    ("border-subtle", "border-subtle"),
+    ("border-default", "border-default"),
+    ("border-strong", "border-strong"),
+    ("fg-muted", "fg-muted"),
+    ("accent", "intent-accent-solid"),
+    ("accent-hover", "intent-accent-solid-hover"),
+    ("accent-bg", "intent-accent-bg"),
+    ("accent-fg", "intent-accent-fg"),
+    ("accent-border", "intent-accent-border"),
+    ("on-accent", "fg-on-accent"),
+    ("focus", "border-focus"),
+    ("verified-bg", "intent-verified-bg"),
+    ("verified-fg", "intent-verified-fg"),
+    ("verified-border", "intent-verified-border"),
+    ("attention-bg", "intent-attention-bg"),
+    ("attention-fg", "intent-attention-fg"),
+    ("attention-border", "intent-attention-border"),
+    ("danger-bg", "intent-danger-bg"),
+    ("danger-fg", "intent-danger-fg"),
+    ("danger-border", "intent-danger-border"),
+    ("info-bg", "intent-info-bg"),
+    ("info-fg", "intent-info-fg"),
+    ("info-border", "intent-info-border"),
+)
+
+
+def _portal_colour_pairs(mode: dict) -> list[tuple[str, object]]:
+    pairs: list[tuple[str, object]] = [(f"--{k}", v) for k, v in mode.items() if _is_portal(k)]
+    for alias, semantic in PORTAL_ALIASES:
+        if semantic not in mode:
+            raise TokenError(f"semantic token '{semantic}' (portal alias '{alias}') is missing")
+        pairs.append((f"--portal-{alias}", mode[semantic]))
+    return pairs
+
+
 def render_portal_css(tokens: dict) -> str:
     light = tokens["semantic"]["light"]
     dark = tokens["semantic"]["dark"]
+    dark_pairs = _portal_colour_pairs(dark)
     out: list[str] = [HEADER.format(name=tokens.get("name", "ODS"), version=tokens.get("version", ""))]
     out.append(":root {")
-    out += _decls([(f"--{k}", v) for k, v in light.items() if _is_portal(k)])
+    out.append("  color-scheme: light;")
+    out += _decls(_portal_colour_pairs(light))
     out += _decls(_font_pairs(tokens, "portal-"))
     out += _decls(_scale_pairs(tokens, "radius", "portal-radius"))
     out += _decls(_scale_pairs(tokens, "space", "portal-space"))
     out.append("}")
     out.append("")
+    out.append("/* Dark follows the OS preference unless the reader picked Light with the portal theme toggle. */")
     out.append("@media (prefers-color-scheme: dark) {")
-    out.append("  :root {")
-    out += _decls([(f"--{k}", v) for k, v in dark.items() if _is_portal(k)], "    ")
+    out.append('  :root:not([data-theme="light"]) {')
+    out.append("    color-scheme: dark;")
+    out += _decls(dark_pairs, "    ")
     out.append("  }")
+    out.append("}")
+    out.append("")
+    out.append("/* An explicit Dark choice from the portal theme toggle overrides a Light OS preference. */")
+    out.append(':root[data-theme="dark"] {')
+    out.append("  color-scheme: dark;")
+    out += _decls(dark_pairs)
     out.append("}")
     return "\n".join(out) + "\n"
 

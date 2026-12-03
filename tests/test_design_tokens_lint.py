@@ -54,15 +54,27 @@ class RepositoryTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             site = Path(tmp) / "site"
             build(site)
-            for name in ("tokens.css", "portal.css"):
+            for name in ("tokens.css", "fonts.css", "portal.css", "portal.js"):
                 built = hashlib.sha256((site / name).read_bytes()).hexdigest()
                 source = hashlib.sha256((ROOT / "apps" / "portal" / name).read_bytes()).hexdigest()
                 self.assertEqual(built, source, name)
+            fonts = ROOT / "apps" / "dashboard" / "web" / "public" / "fonts"
+            shipped = sorted(p.name for p in (site / "fonts").iterdir())
+            self.assertEqual(shipped, sorted(p.name for p in fonts.iterdir()))
+            for name in shipped:
+                self.assertEqual((site / "fonts" / name).read_bytes(), (fonts / name).read_bytes(), name)
+            index = (site / "index.html").read_text(encoding="utf-8")
+            self.assertIn('<script src="portal.js" defer></script>', index)
+            self.assertNotIn("onclick", index)
         portal = (ROOT / "apps" / "portal" / "portal.css").read_text(encoding="utf-8")
-        self.assertTrue(portal.startswith('@import "./tokens.css";'))
-        for craft in ("word-break: keep-all", "min-height: 2.75rem", ":focus-visible",
-                      "--portal-font-serif-ko", "--portal-font-serif-en", "color-mix(in srgb"):
+        self.assertTrue(portal.startswith('@import "./tokens.css";\n@import "./fonts.css";'))
+        for craft in ("word-break: keep-all", "min-height: 2.75rem", ":focus-visible", "--portal-font-sans",
+                      "--portal-font-mono", "tabular-nums", "color-mix(in srgb", "[hidden]"):
             self.assertIn(craft, portal)
+        self.assertNotIn("--portal-font-serif", portal)
+        faces = (ROOT / "apps" / "portal" / "fonts.css").read_text(encoding="utf-8")
+        self.assertEqual(faces.count('url("./fonts/'), 5)
+        self.assertNotIn('url("/fonts/', faces)
 
 
 class FixtureTestCase(unittest.TestCase):

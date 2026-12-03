@@ -145,7 +145,7 @@ class TriageTests(unittest.TestCase):
         out = Path(self.temp.name) / "test-public-build"
         with patch.dict(os.environ, {"OAL_DATA_DIR": self.temp.name}):
             build(out)
-        self.assertFalse(any(b"Private review rationale" in f.read_bytes() for f in out.iterdir()))
+        self.assertFalse(any(b"Private review rationale" in f.read_bytes() for f in out.rglob("*") if f.is_file()))
 
     def test_retry_old_release_without_authorizing_new_decisions_on_it(self):
         first = self.choose("deferred", 0, "prior")
@@ -240,8 +240,8 @@ class PortalTests(unittest.TestCase):
                 build(second)
             self.assertFalse(private_lab.exists())
             self.assertEqual(
-                {p.name: p.read_bytes() for p in first.iterdir()},
-                {p.name: p.read_bytes() for p in second.iterdir()},
+                {p.relative_to(first): p.read_bytes() for p in first.rglob("*") if p.is_file()},
+                {p.relative_to(second): p.read_bytes() for p in second.rglob("*") if p.is_file()},
             )
             self.assertIn("No reviewed research results", (first / "results.html").read_text())
             self.assertIn("No candidate brief", (first / "field-climate_science.html").read_text())
@@ -255,8 +255,9 @@ class PortalTests(unittest.TestCase):
                 links = Links()
                 links.feed(page.read_text())
                 for ref in links.references:
-                    if not urlsplit(ref).scheme:
-                        self.assertTrue((first / ref).is_file(), f"Broken link in {page.name}: {ref}")
+                    parts = urlsplit(ref)
+                    if not parts.scheme and parts.path:  # a bare "#fragment" stays on the same page
+                        self.assertTrue((first / parts.path).is_file(), f"Broken link in {page.name}: {ref}")
 
     def test_builder_preserves_existing_directory_and_files(self):
         with tempfile.TemporaryDirectory() as folder:

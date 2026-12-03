@@ -347,8 +347,9 @@ class PortalResultsTests(unittest.TestCase):
         empty = self.root / "empty"
         empty.mkdir()
         build(self.root / "site-empty", results_dir=empty)
-        self.assertEqual({p.name: p.read_bytes() for p in (self.root / "site").iterdir()},
-                         {p.name: p.read_bytes() for p in (self.root / "site-empty").iterdir()})
+        site, bare = self.root / "site", self.root / "site-empty"
+        self.assertEqual({p.relative_to(site): p.read_bytes() for p in site.rglob("*") if p.is_file()},
+                         {p.relative_to(bare): p.read_bytes() for p in bare.rglob("*") if p.is_file()})
 
     def test_results_index_detail_pages_corrections_and_downloads(self):
         old = sample_manifest("old-entry", status="corrected", status_note="Invented correction notice.")
@@ -429,9 +430,9 @@ class PortalResultsTests(unittest.TestCase):
             parser = Links()
             parser.feed(page.read_text())
             for link in parser.links:
-                ref = link.get("href", "")
-                if ref and not urlsplit(ref).scheme:
-                    self.assertTrue((site / ref).is_file(), f"Broken link in {page.name}: {ref}")
+                parts = urlsplit(link.get("href", ""))
+                if parts.path and not parts.scheme:  # a bare "#fragment" stays on the same page
+                    self.assertTrue((site / parts.path).is_file(), f"Broken link in {page.name}: {link['href']}")
         self.assertEqual(hashlib.sha256((site / "portal.css").read_bytes()).hexdigest(),
                          hashlib.sha256(Path("apps/portal/portal.css").read_bytes()).hexdigest())
 

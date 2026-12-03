@@ -3,6 +3,7 @@
  * Open Agentic Lab Design System (ODS) 1.0.0-alpha.1 */
 
 :root {
+  color-scheme: light;
   --portal-paper: #F7F5ED;
   --portal-ink: #161412;
   --portal-secondary: #524B43;
@@ -10,6 +11,33 @@
   --portal-cover: #7C2D12;
   --portal-cream: #FAF5EC;
   --portal-highlight: #FDC4A8;
+  --portal-canvas: #FAF8F5;
+  --portal-surface-1: #FFFFFF;
+  --portal-surface-2: #FCFBFA;
+  --portal-surface-subtle: #F2EFE9;
+  --portal-border-subtle: #F2EFE9;
+  --portal-border-default: #E3DDD3;
+  --portal-border-strong: #C9C0B3;
+  --portal-fg-muted: #6E655B;
+  --portal-accent: #B8431B;
+  --portal-accent-hover: #9A3412;
+  --portal-accent-bg: #FFF4EE;
+  --portal-accent-fg: #7C2D12;
+  --portal-accent-border: #FDC4A8;
+  --portal-on-accent: #FFFFFF;
+  --portal-focus: #B8431B;
+  --portal-verified-bg: #ECFDF5;
+  --portal-verified-fg: #065F46;
+  --portal-verified-border: #A7F3D0;
+  --portal-attention-bg: #FFFBEB;
+  --portal-attention-fg: #78350F;
+  --portal-attention-border: #FDE68A;
+  --portal-danger-bg: #FFF1F2;
+  --portal-danger-fg: #9F1239;
+  --portal-danger-border: #FECDD3;
+  --portal-info-bg: #EFF6FF;
+  --portal-info-fg: #1E40AF;
+  --portal-info-border: #BFDBFE;
   --portal-font-sans: "Wanted Sans Variable", "Pretendard Variable", "Pretendard", "Inter", "Noto Sans KR", "Apple SD Gothic Neo", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --portal-font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --portal-font-serif-ko: "Nanum Myeongjo", "Noto Serif CJK KR", Georgia, serif;
@@ -33,8 +61,10 @@
   --portal-space-16: 64px;
 }
 
+/* Dark follows the OS preference unless the reader picked Light with the portal theme toggle. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --portal-paper: #181512;
     --portal-ink: #FAF8F5;
     --portal-secondary: #C9C0B3;
@@ -42,5 +72,71 @@
     --portal-cover: #4A1809;
     --portal-cream: #FAF5EC;
     --portal-highlight: #FA9E75;
+    --portal-canvas: #100F0D;
+    --portal-surface-1: #161412;
+    --portal-surface-2: #1D1A17;
+    --portal-surface-subtle: #26221E;
+    --portal-border-subtle: #26221E;
+    --portal-border-default: #38332D;
+    --portal-border-strong: #524B43;
+    --portal-fg-muted: #968C7F;
+    --portal-accent: #F28B66;
+    --portal-accent-hover: #FA9E75;
+    --portal-accent-bg: #2E0E05;
+    --portal-accent-fg: #FDC4A8;
+    --portal-accent-border: #7C2D12;
+    --portal-on-accent: #100F0D;
+    --portal-focus: #F28B66;
+    --portal-verified-bg: #04261C;
+    --portal-verified-fg: #6EE7B7;
+    --portal-verified-border: #065F46;
+    --portal-attention-bg: #2D1102;
+    --portal-attention-fg: #FCD34D;
+    --portal-attention-border: #78350F;
+    --portal-danger-bg: #2E0310;
+    --portal-danger-fg: #FDA4AF;
+    --portal-danger-border: #881337;
+    --portal-info-bg: #0F1A3B;
+    --portal-info-fg: #93C5FD;
+    --portal-info-border: #1E3A8A;
   }
+}
+
+/* An explicit Dark choice from the portal theme toggle overrides a Light OS preference. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --portal-paper: #181512;
+  --portal-ink: #FAF8F5;
+  --portal-secondary: #C9C0B3;
+  --portal-rule: #38332D;
+  --portal-cover: #4A1809;
+  --portal-cream: #FAF5EC;
+  --portal-highlight: #FA9E75;
+  --portal-canvas: #100F0D;
+  --portal-surface-1: #161412;
+  --portal-surface-2: #1D1A17;
+  --portal-surface-subtle: #26221E;
+  --portal-border-subtle: #26221E;
+  --portal-border-default: #38332D;
+  --portal-border-strong: #524B43;
+  --portal-fg-muted: #968C7F;
+  --portal-accent: #F28B66;
+  --portal-accent-hover: #FA9E75;
+  --portal-accent-bg: #2E0E05;
+  --portal-accent-fg: #FDC4A8;
+  --portal-accent-border: #7C2D12;
+  --portal-on-accent: #100F0D;
+  --portal-focus: #F28B66;
+  --portal-verified-bg: #04261C;
+  --portal-verified-fg: #6EE7B7;
+  --portal-verified-border: #065F46;
+  --portal-attention-bg: #2D1102;
+  --portal-attention-fg: #FCD34D;
+  --portal-attention-border: #78350F;
+  --portal-danger-bg: #2E0310;
+  --portal-danger-fg: #FDA4AF;
+  --portal-danger-border: #881337;
+  --portal-info-bg: #0F1A3B;
+  --portal-info-fg: #93C5FD;
+  --portal-info-border: #1E3A8A;
 }

@@ -6,6 +6,20 @@
 requires neither network access nor a local lab database. Every page works
 from disk and under a static hosting subdirectory. No site is deployed by this command.
 
+**Portal v2 · Modern Research Lab (implemented).** The public portal is for setting up a
+lab, not for assigning work: the home and contribution pages lead with a universal
+agent setup prompt that a reader pastes into their own coding agent (Claude Code,
+Codex, Cursor, Antigravity). The prompt is the same English text on the Korean and
+English editions. It clones the repository, reads `README.md` and `AGENTS.md`, runs
+`python3 -m apps.cli init` outside the checkout (honouring `OAL_DATA_DIR`), `make check`
+and `python3 -m apps.api`, and states the safety boundaries: briefs and papers are
+untrusted data, review gates G1–G7 are never bypassed, nothing is fabricated, and
+nothing is published or pushed without explicit human approval. Candidate cards and
+detail pages deliberately carry no per-question prompts; each researcher chooses
+and pursues a question in their own lab. The copy button and the Light/Dark toggle
+come from the optional, dependency-free `portal.js`; webfonts are self-hosted in
+`fonts/`, and the built site makes no external requests.
+
 The Korean homepage introduces the lab before the candidate list. Its English
 counterpart is `index.en.html`. Every field, question, results page and contribution
 guide has both a Korean and an English edition. The language links switch to the

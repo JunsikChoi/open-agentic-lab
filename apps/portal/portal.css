@@ -1,140 +1,250 @@
 @import "./tokens.css";
-/* Public Research Portal — ODS v1.0 "Editorial Copper & Warm Archival Stone".
- * Every colour, font stack, radius and spacing step comes from the shared --portal-* tokens that
- * scripts/build_tokens.py generates into ./tokens.css (Light and Dark). No raw hex literals here:
- * python3 scripts/check_design_tokens.py enforces it. */
+@import "./fonts.css";
+/* Public Research Portal v2 · Modern Research Lab — ODS v1.0 "Editorial Copper & Warm Archival Stone".
+ * Every colour, font stack, radius and spacing step comes from the --portal-* tokens that
+ * scripts/build_tokens.py generates into ./tokens.css (Light, Dark by OS preference, and the
+ * data-theme toggle). Webfonts are self-hosted through ./fonts.css. No raw hex literals and no text
+ * below 12px here: python3 scripts/check_design_tokens.py enforces both. */
 :root {
-  color-scheme: light dark;
-  --inset: clamp(1.1rem, 4.2vw, 3rem);
-  --focus-ring: var(--portal-ink);
-  --book-face: color-mix(in srgb, var(--portal-cream) 72%, var(--portal-highlight));
-  --book-spine: color-mix(in srgb, var(--portal-highlight) 55%, var(--portal-cover));
-  --book-ink: var(--portal-cover);
-  --book-edge-dark: color-mix(in srgb, var(--portal-cover) 70%, var(--portal-highlight));
-  --book-edge-light: color-mix(in srgb, var(--portal-cream) 88%, var(--portal-highlight));
-  --book-shadow: color-mix(in srgb, var(--portal-cover) 62%, black);
-  font: 100%/1.58 var(--portal-font-sans);
+  --inset: clamp(1rem, 4vw, 2.5rem);
+  --header-h: 3.75rem;
+  --shadow-lift: 0 18px 40px -22px color-mix(in srgb, var(--portal-ink) 38%, transparent);
+  --dot: color-mix(in srgb, var(--portal-border-strong) 72%, transparent);
+  --glow: color-mix(in srgb, var(--portal-accent) 20%, transparent);
+  font: 400 100%/1.6 var(--portal-font-sans);
+  scroll-padding-top: calc(var(--header-h) + var(--portal-space-4));
 }
 * { box-sizing: border-box }
-body { margin: 0; color: var(--portal-ink); background: var(--portal-paper); overflow-wrap: anywhere }
-p, h1, h2, ul, dl, dd { margin: 0 }
+[hidden] { display: none !important }
+body { margin: 0; color: var(--portal-ink); background: var(--portal-canvas); overflow-wrap: anywhere; -webkit-font-smoothing: antialiased }
+p, h1, h2, h3, ul, ol, dl, dd, pre { margin: 0 }
 :lang(ko) { word-break: keep-all }
-a { color: inherit; text-underline-offset: .21em }
-a:hover { text-decoration-thickness: .13em }
-:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px }
-a:focus-visible { outline: 3px solid currentColor; outline-offset: 3px }
-.cover a:focus-visible, .cover :focus-visible { outline-color: var(--portal-cream) }
-.filters [aria-current]:focus-visible, .badge.level:focus-visible { outline-color: var(--focus-ring) }
-.frame { max-width: 72rem; margin-inline: auto; padding-inline: var(--inset) }
-header { border-bottom: 1px solid var(--portal-rule) }
-.masthead { min-height: 4.5rem; display: flex; gap: var(--portal-space-6); align-items: center }
-.brand { display: inline-flex; flex: 1; align-items: center; gap: var(--portal-space-3); font: 650 clamp(1.2rem, 2.7vw, 1.72rem)/1.15 var(--portal-font-sans); letter-spacing: -.055em; text-decoration: none; white-space: nowrap }
-.mark { display: inline-flex; align-items: flex-end; width: 2rem; height: 1.65rem; gap: .2rem; transform: skew(-12deg) }
-.mark i { width: .45rem; background: var(--portal-cover); height: 34% }
-.mark i:nth-child(2) { height: 64% }
+a { color: inherit; text-underline-offset: .2em; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent) }
+a:hover { text-decoration-color: currentColor }
+:focus-visible { outline: 2px solid var(--portal-focus); outline-offset: 2px; border-radius: var(--portal-radius-xs) }
+button { font: inherit; color: inherit; cursor: pointer }
+.frame { max-width: 74rem; margin-inline: auto; padding-inline: var(--inset) }
+.mono, code, pre, .card-meta, .num, .step-no { font-family: var(--portal-font-mono); font-variant-numeric: tabular-nums }
+
+/* Header: sticky translucent bar with the copper mark, navigation, theme toggle and languages. */
+.site-header {
+  position: sticky; top: 0; z-index: 10;
+  background: color-mix(in srgb, var(--portal-surface-1) 84%, transparent);
+  -webkit-backdrop-filter: saturate(1.4) blur(12px); backdrop-filter: saturate(1.4) blur(12px);
+  border-bottom: 1px solid var(--portal-border-default);
+}
+.masthead { min-height: var(--header-h); display: flex; align-items: center; gap: var(--portal-space-6) }
+.brand { display: inline-flex; align-items: center; gap: var(--portal-space-3); font: 700 1.05rem/1.2 var(--portal-font-sans); letter-spacing: -.02em; text-decoration: none; white-space: nowrap }
+.mark { display: inline-flex; align-items: flex-end; justify-content: center; gap: 3px; width: 1.75rem; height: 1.75rem; padding: 5px; border-radius: var(--portal-radius-sm); background: var(--portal-accent) }
+.mark i { width: 4px; height: 40%; border-radius: 1px; background: var(--portal-on-accent) }
+.mark i:nth-child(2) { height: 70% }
 .mark i:nth-child(3) { height: 100% }
 nav { display: flex; align-items: center; flex-wrap: wrap }
-.masthead nav { gap: var(--portal-space-5); font-size: .92rem; font-weight: 550 }
-.masthead nav a { min-height: 2.75rem; display: inline-flex; align-items: center; text-decoration: none }
-.masthead nav a[aria-current], .masthead nav a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .4em }
-.masthead .languages { font: .86rem/1.3 var(--portal-font-mono); border-left: 1px solid var(--portal-rule); padding-left: var(--portal-space-4); gap: .35rem }
-.languages span { color: var(--portal-secondary) }
-h1, h2 { font-family: var(--portal-font-serif-ko); font-weight: 550; line-height: 1.22; letter-spacing: -.055em }
-:lang(en) h1, :lang(en) h2 { font-family: var(--portal-font-serif-en); font-weight: 500; letter-spacing: -.04em }
-.cover { background: var(--portal-cover); color: var(--portal-cream) }
-.cover-inner { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(12rem, .8fr); gap: 6%; align-items: center; padding-block: clamp(2rem, 4vw, 3.9rem) }
-.cover-copy { max-width: 48rem }
-.cover h1 { font-size: clamp(2.65rem, 6.3vw, 5.1rem); line-height: 1.15; text-wrap: balance; letter-spacing: -.08em }
-:lang(en) .cover h1 { letter-spacing: -.055em; line-height: 1.02 }
-.cover-copy > p:last-child { max-width: 43rem; margin-top: var(--portal-space-4); font-size: clamp(1rem, 1.6vw, 1.12rem) }
-.eyebrow { font-size: .78rem; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; margin-bottom: var(--portal-space-3) }
-.cover .eyebrow { color: var(--portal-highlight); display: flex; align-items: center; gap: var(--portal-space-3) }
-.cover .eyebrow::before { content: ""; background: currentColor; width: 1.8rem; height: 1px }
-.cover-art { display: grid; place-items: center; padding: var(--portal-space-2) }
-/* Archival volume: a bound catalogue book drawn entirely from tokens (face, spine, page edges). */
-.volume {
-  display: flex; flex-direction: column; justify-content: space-between; position: relative;
-  width: 8.4rem; height: 10.45rem; padding: .75rem .65rem .55rem;
-  transform: rotate(9deg); background: var(--book-face); color: var(--book-ink);
-  border-left: .72rem solid var(--book-spine); border-radius: 0 var(--portal-radius-xs) var(--portal-radius-xs) 0;
-  box-shadow: 1px 2px var(--book-edge-dark), 3px 3px var(--book-edge-light), 5px 5px var(--book-edge-dark),
-    7px 7px var(--book-edge-light), 13px 14px var(--book-shadow);
-  font: 600 .75rem/1.2 var(--portal-font-serif-en);
+.primary { flex: 1; gap: var(--portal-space-1) }
+.primary a, .languages a {
+  min-height: 2.25rem; display: inline-flex; align-items: center; padding-inline: var(--portal-space-3);
+  border-radius: var(--portal-radius-md); text-decoration: none; color: var(--portal-secondary); font-size: .9rem; font-weight: 500;
 }
-.volume span:last-child { border-top: 1px solid color-mix(in srgb, var(--book-ink) 55%, transparent); padding-top: .33rem }
-.volume strong { position: absolute; inset: .9rem 0 0; text-align: center; font: italic 8.2rem/1 var(--portal-font-serif-en); transform: rotate(-9deg); color: color-mix(in srgb, var(--book-ink) 82%, transparent) }
-.catalogue { padding-block: var(--portal-space-8) }
-.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--portal-space-4) }
-.section-head h2 { font-size: clamp(1.6rem, 3.4vw, 2.35rem) }
-.section-head p, .meta, .domain, .question-row small, footer { color: var(--portal-secondary); font-size: .9rem }
-.filters { gap: .42rem; margin: .9rem 0 1.05rem }
-.filters a { padding: .23rem .72rem; border: 1px solid var(--portal-rule); border-radius: var(--portal-radius-xs); text-decoration: none; color: var(--portal-secondary); font-size: .9rem }
-.filters [aria-current] { background: var(--portal-ink); border-color: var(--portal-ink); color: var(--portal-paper) }
-.filters a:hover { text-decoration: underline }
-.questions { padding: 0; list-style: none; border-top: 2px solid var(--portal-ink) }
-.questions li { border-bottom: 1px solid var(--portal-rule) }
-.question-row { display: grid; grid-template-columns: minmax(5rem, 16%) 1fr auto; gap: var(--portal-space-4); align-items: baseline; padding: var(--portal-space-4) 0; text-decoration: none }
-.question-row:hover strong { text-decoration: underline; text-underline-offset: .17em }
-.question-name { display: grid; gap: .23rem }
-.question-name strong { font: 580 clamp(1.03rem, 2.1vw, 1.45rem)/1.4 var(--portal-font-sans); letter-spacing: -.04em }
-.question-name small { font-size: .82rem }
-.arrow { font: 1.3rem/1 var(--portal-font-serif-en); align-self: center; color: var(--portal-cover) }
-.reading { max-width: 58rem; padding-block: var(--portal-space-10) var(--portal-space-12) }
-.reading h1 { font-size: clamp(2rem, 5vw, 3.75rem); margin-bottom: 1.1rem }
-.reading h2 { font-size: clamp(1.35rem, 3vw, 1.85rem); margin-bottom: .65rem }
-.reading section { margin-top: var(--portal-space-8); border-top: 1px solid var(--portal-rule); padding-top: var(--portal-space-4) }
-.reading .meta { margin-bottom: .7rem }
-.reading li, .reading p { max-width: 80ch }
-.reading p + p, .reading li + li { margin-top: .6rem }
-.reading ul { padding-inline-start: var(--portal-space-5); margin-bottom: .7rem }
+.primary a:hover, .languages a:hover { color: var(--portal-ink); background: var(--portal-surface-subtle) }
+.primary a[aria-current] { color: var(--portal-ink); background: var(--portal-surface-subtle); box-shadow: inset 0 -2px 0 var(--portal-accent) }
+.tools { display: flex; align-items: center; gap: var(--portal-space-2) }
+.languages { gap: 2px; font-size: .85rem }
+.languages span { color: var(--portal-fg-muted) }
+.languages a { padding-inline: var(--portal-space-2) }
+.languages a[aria-current] { color: var(--portal-accent-fg); background: var(--portal-accent-bg); font-weight: 600 }
+.theme-toggle {
+  display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0;
+  border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-full); background: var(--portal-surface-1);
+}
+.theme-toggle:hover { border-color: var(--portal-accent); color: var(--portal-accent-fg) }
+.theme-icon { width: 1rem; height: 1rem; border-radius: var(--portal-radius-full); border: 2px solid currentColor; background: linear-gradient(90deg, currentColor 50%, transparent 50%) }
+.theme-toggle[aria-pressed="true"] .theme-icon { background: linear-gradient(270deg, currentColor 50%, transparent 50%) }
+
+/* Hero: precision dot grid with a warm copper glow; copy on the left, the agent setup card right. */
+.hero {
+  border-bottom: 1px solid var(--portal-border-default);
+  background-color: var(--portal-canvas);
+  background-image: radial-gradient(ellipse 60% 70% at 88% 12%, var(--glow), transparent 70%),
+    radial-gradient(var(--dot) 1px, transparent 1.4px);
+  background-size: auto, 22px 22px;
+}
+.hero-inner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: clamp(2rem, 5vw, 4rem); align-items: center; padding-block: clamp(2.5rem, 6vw, 5rem) }
+.hero-copy { display: grid; gap: var(--portal-space-5); min-width: 0 }
+.eyebrow {
+  justify-self: start; display: inline-flex; align-items: center; gap: var(--portal-space-2);
+  padding: 4px var(--portal-space-3); border: 1px solid var(--portal-accent-border); border-radius: var(--portal-radius-full);
+  background: var(--portal-accent-bg); color: var(--portal-accent-fg); font: 600 .75rem/1.4 var(--portal-font-mono); letter-spacing: .08em;
+}
+.eyebrow::before { content: ""; width: .45rem; height: .45rem; border-radius: var(--portal-radius-full); background: var(--portal-accent) }
+h1, h2, h3 { font-family: var(--portal-font-sans); font-weight: 700; line-height: 1.2; letter-spacing: -.025em; text-wrap: balance }
+.hero h1 { font-size: clamp(2.3rem, 5.2vw, 3.9rem); line-height: 1.08; letter-spacing: -.04em }
+:lang(ko) .hero h1 { letter-spacing: -.03em; line-height: 1.15 }
+.lede { color: var(--portal-secondary); font-size: clamp(1rem, 1.5vw, 1.12rem); max-width: 40rem }
+.actions { display: flex; flex-wrap: wrap; gap: var(--portal-space-3) }
+.actions a {
+  min-height: 2.75rem; display: inline-flex; align-items: center; padding-inline: var(--portal-space-5);
+  border-radius: var(--portal-radius-md); font-weight: 600; text-decoration: none; border: 1px solid var(--portal-accent);
+  background: var(--portal-accent); color: var(--portal-on-accent);
+}
+.actions a:hover { background: var(--portal-accent-hover); border-color: var(--portal-accent-hover) }
+.actions a.secondary { background: var(--portal-surface-1); color: var(--portal-ink); border-color: var(--portal-border-strong) }
+.actions a.secondary:hover { border-color: var(--portal-accent); color: var(--portal-accent-fg) }
+
+/* Agent quick-setup card with the copyable universal English prompt. */
+.agent-card {
+  display: grid; gap: var(--portal-space-4); min-width: 0; padding: clamp(1rem, 2.4vw, 1.5rem);
+  background: var(--portal-surface-1); border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-xl);
+  box-shadow: var(--shadow-lift);
+}
+.agent-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--portal-space-2) var(--portal-space-3) }
+.agent-card-head h2 { font-size: 1.15rem }
+.agent-card > p { color: var(--portal-secondary); font-size: .92rem }
+.agent-tag { padding: 2px var(--portal-space-2); border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-full); color: var(--portal-secondary); background: var(--portal-surface-2); font: 500 .75rem/1.5 var(--portal-font-mono) }
+.prompt { min-width: 0; border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-lg); background: var(--portal-surface-2); overflow: hidden }
+.prompt-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--portal-space-3); padding: var(--portal-space-2) var(--portal-space-2) var(--portal-space-2) var(--portal-space-4); border-bottom: 1px solid var(--portal-border-default); background: var(--portal-surface-subtle); color: var(--portal-secondary); font: 500 .75rem/1.4 var(--portal-font-mono) }
+.prompt pre, .manual pre { max-height: 20rem; overflow: auto; padding: var(--portal-space-4); white-space: pre-wrap; overflow-wrap: anywhere; font: 400 .8125rem/1.6 var(--portal-font-mono); color: var(--portal-ink) }
+.copy {
+  min-height: 2.25rem; display: inline-flex; align-items: center; padding-inline: var(--portal-space-4);
+  border: 1px solid var(--portal-accent); border-radius: var(--portal-radius-md); background: var(--portal-accent); color: var(--portal-on-accent);
+  font: 600 .85rem/1 var(--portal-font-sans); white-space: nowrap;
+}
+.copy:hover { background: var(--portal-accent-hover); border-color: var(--portal-accent-hover) }
+.copy-status { min-height: 1.4em; color: var(--portal-secondary); font-size: .85rem }
+.copy-status:empty { min-height: 0 }
+
+/* Candidate catalogue: filter pills and the two-column bento card grid. */
+.catalogue { padding-block: clamp(2rem, 5vw, 3.5rem) }
+.section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--portal-space-2) var(--portal-space-4) }
+.section-head h2 { font-size: clamp(1.5rem, 3vw, 2rem) }
+.section-head p, .meta, footer { color: var(--portal-secondary); font-size: .9rem }
+.filters { gap: var(--portal-space-2); margin: var(--portal-space-4) 0 var(--portal-space-6) }
+.filters a {
+  min-height: 2.25rem; display: inline-flex; align-items: center; padding-inline: var(--portal-space-4);
+  border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-full); background: var(--portal-surface-1);
+  color: var(--portal-secondary); font-size: .875rem; font-weight: 500; text-decoration: none;
+}
+.filters a:hover { border-color: var(--portal-accent); color: var(--portal-ink) }
+.filters [aria-current] { background: var(--portal-accent-bg); border-color: var(--portal-accent-border); color: var(--portal-accent-fg); font-weight: 600 }
+.questions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--portal-space-4); padding: 0; list-style: none }
+.questions li { display: flex; min-width: 0 }
+.question-row {
+  position: relative; flex: 1; display: grid; align-content: start; gap: var(--portal-space-3); min-width: 0;
+  padding: var(--portal-space-5) var(--portal-space-12) var(--portal-space-5) var(--portal-space-5);
+  background: var(--portal-surface-1); border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-lg);
+  text-decoration: none; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.question-row:hover { border-color: var(--portal-accent); box-shadow: var(--shadow-lift); transform: translateY(-1px) }
+.card-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--portal-space-2) var(--portal-space-3) }
+.domain { padding: 2px var(--portal-space-2); border-radius: var(--portal-radius-full); background: var(--portal-accent-bg); color: var(--portal-accent-fg); font-size: .78rem; font-weight: 600 }
+.card-meta { color: var(--portal-secondary); font-size: .78rem }
+.question-name { display: grid; gap: var(--portal-space-2) }
+.question-name strong { font-size: clamp(1.02rem, 1.7vw, 1.18rem); font-weight: 650; line-height: 1.4; letter-spacing: -.015em }
+.question-name small { color: var(--portal-secondary); font: 400 .8rem/1.4 var(--portal-font-mono) }
+.arrow { position: absolute; top: var(--portal-space-5); right: var(--portal-space-5); color: var(--portal-fg-muted); font-size: 1.2rem; line-height: 1; transition: transform .15s ease, color .15s ease }
+.question-row:hover .arrow { color: var(--portal-accent-fg); transform: translateX(3px) }
+.empty { padding: var(--portal-space-6); border: 1px dashed var(--portal-border-strong); border-radius: var(--portal-radius-lg); color: var(--portal-secondary) }
+
+/* Reading pages: briefs, results, contribution guide. */
+.reading { max-width: 60rem; padding-block: clamp(2rem, 5vw, 3.5rem) var(--portal-space-16); display: grid; gap: var(--portal-space-4) }
+.reading.wide { max-width: 74rem }
+.reading h1 { font-size: clamp(1.9rem, 4.4vw, 3rem); letter-spacing: -.03em }
+.reading > .eyebrow { margin-bottom: calc(-1 * var(--portal-space-1)) }
+.reading h2 { font-size: clamp(1.15rem, 2.2vw, 1.35rem); margin-bottom: var(--portal-space-3) }
+.reading > section, .reading .card, .reading .empty.card {
+  min-width: 0; padding: clamp(1rem, 2.5vw, 1.5rem); background: var(--portal-surface-1);
+  border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-lg);
+}
+.reading li, .reading p { max-width: 78ch }
+.reading p + p, .reading li + li { margin-top: var(--portal-space-3) }
+.reading ul { padding-inline-start: var(--portal-space-5) }
+.reading .notice { color: var(--portal-secondary) }
 .original { display: block; color: var(--portal-secondary); font-size: .92rem; margin-top: var(--portal-space-1) }
-.empty { border-top: 2px solid var(--portal-ink); padding-block: 1.4rem; margin-top: var(--portal-space-4) }
-dl { display: grid; grid-template-columns: minmax(6rem, 12rem) 1fr; gap: .4rem 1rem; margin: .65rem 0 1rem }
-dt { font-weight: 550 }
-footer { border-top: 1px solid var(--portal-rule); padding-block: 1.3rem }
-.results { padding: 0; list-style: none; border-top: 2px solid var(--portal-ink); margin-top: var(--portal-space-4) }
-.reading .results { padding: 0 }
-.results li { border-bottom: 1px solid var(--portal-rule) }
-.reading .results li + li { margin-top: 0 }
-.result-row { display: grid; gap: .45rem; padding: .9rem 0; text-decoration: none }
-.result-row:hover strong { text-decoration: underline; text-underline-offset: .17em }
-.result-row strong { font: 580 clamp(1rem, 2vw, 1.3rem)/1.4 var(--portal-font-sans); letter-spacing: -.03em }
-.badges { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .6rem }
-.result-row .badges { margin: 0 }
-.badge { display: inline-block; padding: .08rem .55rem; border: 1px solid var(--portal-rule); border-radius: var(--portal-radius-xs); font: 600 .78rem/1.5 var(--portal-font-mono); color: var(--portal-secondary) }
-.badge.outcome-supportive, .badge.outcome-contradictory, .badge.outcome-null, .badge.outcome-inconclusive { border-color: var(--portal-ink); color: var(--portal-ink) }
-.badge.level { background: var(--portal-ink); border-color: var(--portal-ink); color: var(--portal-paper) }
-.badge.status-corrected, .badge.status-retracted { border-style: dashed; border-color: var(--portal-ink); color: var(--portal-ink) }
-.banner { border: 1px solid var(--portal-ink); border-left-width: .4rem; border-left-color: var(--portal-cover); padding: .7rem .9rem; margin-bottom: var(--portal-space-4) }
-.banner.status-retracted { border-style: double; border-left-style: solid }
-code { font: .82rem/1.4 var(--portal-font-mono); overflow-wrap: anywhere }
-@media (prefers-color-scheme: dark) {
-  /* --portal-* values switch in ./tokens.css; keep the brand mark and accents legible on dark paper. */
-  .mark i { background: var(--portal-highlight) }
-  .arrow { color: var(--portal-highlight) }
-  .banner { border-left-color: var(--portal-highlight) }
+.download a, .reading > p > a[download] {
+  min-height: 2.75rem; display: inline-flex; align-items: center; gap: var(--portal-space-2); padding-inline: var(--portal-space-4);
+  border: 1px solid var(--portal-border-strong); border-radius: var(--portal-radius-md); background: var(--portal-surface-1); font-weight: 600; text-decoration: none;
 }
-@media (max-width: 39rem) {
-  .masthead { display: grid; grid-template-columns: 1fr auto; gap: .1rem .8rem; padding-block: .6rem .1rem }
-  .masthead > nav:not(.languages) { grid-column: 1/-1; grid-row: 2; gap: 1.15rem }
-  .masthead .languages { grid-column: 2; grid-row: 1; padding: 0; border: 0 }
-  .cover-inner { grid-template-columns: 1fr; padding-block: 1.7rem }
-  .cover-art { display: none }
-  .catalogue { padding-block: 1.4rem }
-  .question-row { grid-template-columns: 1fr auto; gap: .25rem .8rem; padding-block: .85rem }
-  .question-row .domain { grid-column: 1 }
-  .question-row .question-name { grid-column: 1 }
-  .question-row .arrow { grid-column: 2; grid-row: 1/3 }
-  .reading { padding-block: var(--portal-space-6) var(--portal-space-8) }
+.download a::before, .reading > p > a[download]::before { content: "↓"; color: var(--portal-accent-fg); font-family: var(--portal-font-mono) }
+.download a:hover, .reading > p > a[download]:hover { border-color: var(--portal-accent); color: var(--portal-accent-fg) }
+dl { display: grid; grid-template-columns: minmax(7rem, 13rem) minmax(0, 1fr); gap: var(--portal-space-2) var(--portal-space-4) }
+dt { color: var(--portal-secondary); font-weight: 500 }
+dd { min-width: 0 }
+.facts {
+  grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); align-items: baseline;
+  padding: var(--portal-space-4) var(--portal-space-5); background: var(--portal-surface-2);
+  border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-lg);
+}
+.facts dt { font-size: .85rem }
+.criteria dd { display: flex; align-items: center; gap: var(--portal-space-3) }
+.bar { flex: 0 1 12rem; height: .5rem; border-radius: var(--portal-radius-full); background: var(--portal-surface-subtle); box-shadow: inset 0 0 0 1px var(--portal-border-default); overflow: hidden }
+.bar span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--portal-accent) }
+.score-1 span { width: 20% }
+.score-2 span { width: 40% }
+.score-3 span { width: 60% }
+.score-4 span { width: 80% }
+.score-5 span { width: 100% }
+.num { font-size: .9rem; font-weight: 600 }
+.num.total { color: var(--portal-accent-fg); font-size: 1rem }
+code { font: 400 .82rem/1.5 var(--portal-font-mono); overflow-wrap: anywhere }
+dd code { display: inline-block; max-width: 100%; margin-top: var(--portal-space-1); padding: 2px var(--portal-space-2); border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-xs); background: var(--portal-surface-subtle); color: var(--portal-ink) }
+
+/* Results: equal-weight outcome badges, semantic status banners. */
+.results { display: grid; gap: var(--portal-space-3); padding: 0; list-style: none }
+.reading .results { padding: 0; margin-top: var(--portal-space-3) }
+.reading .results li + li { margin-top: 0 }
+.result-row {
+  display: grid; gap: var(--portal-space-2); padding: var(--portal-space-4) var(--portal-space-5); text-decoration: none;
+  background: var(--portal-surface-1); border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-lg);
+}
+.result-row:hover { border-color: var(--portal-accent) }
+.result-row strong { font-size: clamp(1rem, 1.8vw, 1.15rem); font-weight: 650; letter-spacing: -.015em }
+.badges { display: flex; flex-wrap: wrap; gap: var(--portal-space-2) }
+.badge { display: inline-block; padding: 1px var(--portal-space-2); border: 1px solid var(--portal-border-strong); border-radius: var(--portal-radius-full); background: var(--portal-surface-2); color: var(--portal-ink); font: 600 .75rem/1.5 var(--portal-font-mono) }
+.badge.level { background: var(--portal-accent-bg); border-color: var(--portal-accent-border); color: var(--portal-accent-fg) }
+.badge.review { color: var(--portal-secondary) }
+.badge.status-corrected { background: var(--portal-attention-bg); border-color: var(--portal-attention-border); color: var(--portal-attention-fg) }
+.badge.status-retracted { background: var(--portal-danger-bg); border-color: var(--portal-danger-border); color: var(--portal-danger-fg) }
+.banner { padding: var(--portal-space-3) var(--portal-space-4); border: 1px solid var(--portal-info-border); border-left-width: 4px; border-radius: var(--portal-radius-md); background: var(--portal-info-bg); color: var(--portal-info-fg) }
+.banner.status-corrected { background: var(--portal-attention-bg); border-color: var(--portal-attention-border); color: var(--portal-attention-fg) }
+.banner.status-retracted { background: var(--portal-danger-bg); border-color: var(--portal-danger-border); color: var(--portal-danger-fg) }
+
+/* Contribution guide: three-step strip, prompt card + manual fallback, two contribution cards. */
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--portal-space-3); padding: 0; list-style: none; counter-reset: none }
+.steps li { display: flex; align-items: center; gap: var(--portal-space-3); max-width: none; margin: 0; padding: var(--portal-space-4); background: var(--portal-surface-1); border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-lg); font-weight: 600 }
+.reading .steps li + li { margin-top: 0 }
+.step-no { flex: none; display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: var(--portal-radius-md); background: var(--portal-accent-bg); color: var(--portal-accent-fg); border: 1px solid var(--portal-accent-border); font-size: .85rem; font-weight: 700 }
+.reading > section.setup { display: grid; gap: var(--portal-space-4); padding: 0; background: none; border: 0 }
+.manual { padding: 0 var(--portal-space-4); background: var(--portal-surface-1); border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-lg) }
+.manual summary { min-height: 2.75rem; display: flex; align-items: center; font-weight: 600; cursor: pointer }
+.manual[open] { padding-bottom: var(--portal-space-4) }
+.manual p { color: var(--portal-secondary); margin-bottom: var(--portal-space-3) }
+.manual pre { border: 1px solid var(--portal-border-default); border-radius: var(--portal-radius-md); background: var(--portal-surface-2) }
+.contribute-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--portal-space-4) }
+.site-footer { border-top: 1px solid var(--portal-border-default); background: var(--portal-surface-1); padding-block: var(--portal-space-5) }
+
+@media (max-width: 60rem) {
+  .hero-inner { grid-template-columns: minmax(0, 1fr) }
+}
+@media (max-width: 47.99rem) {
+  .masthead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--portal-space-2); padding-block: var(--portal-space-2) }
+  .primary { grid-column: 1 / -1; grid-row: 2; margin-inline: calc(-1 * var(--portal-space-3)) }
+  .tools { grid-column: 2; grid-row: 1 }
+  .questions, .contribute-grid, .steps { grid-template-columns: minmax(0, 1fr) }
+  .facts { grid-template-columns: max-content minmax(0, 1fr) }
+}
+@media (max-width: 30rem) {
+  dl { grid-template-columns: minmax(0, 1fr); gap: 2px }
+  dd + dt { margin-top: var(--portal-space-2) }
+  .facts { grid-template-columns: minmax(0, 1fr) }
+  .criteria dd { flex-wrap: wrap }
+  .brand { font-size: .98rem; gap: var(--portal-space-2) }
+  .primary a { padding-inline: var(--portal-space-2) }
+  .languages a { padding-inline: 6px }
 }
 @media (pointer: coarse) {
-  .filters a, .languages a { min-width: 2.75rem; min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center }
+  .primary a, .languages a, .filters a, .copy { min-height: 2.75rem; min-width: 2.75rem; justify-content: center }
+  .theme-toggle { width: 2.75rem; height: 2.75rem }
 }
-@media (max-width: 23rem) {
-  .masthead { gap: .1rem .4rem }
-  .brand { font-size: 1rem; gap: .4rem }
-  .mark { width: 1.28rem; height: 1.12rem; gap: .13rem }
-  .mark i { width: .32rem }
-  .masthead > nav:not(.languages) { gap: .85rem }
-  .masthead .languages { font-size: .8rem; gap: .12rem }
+@media (prefers-reduced-motion: reduce) {
+  .question-row, .arrow { transition: none }
+  .question-row:hover, .question-row:hover .arrow { transform: none }
 }

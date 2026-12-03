@@ -2,7 +2,7 @@
 """Static ODS v1.0 design-token governance linter (Python 3.11 standard library only).
 
 Scans the React dashboard source (``apps/dashboard/web/src/``), its HTML shell
-(``apps/dashboard/web/index.html``) and the public portal stylesheet (``apps/portal/portal.css``) for
+(``apps/dashboard/web/index.html``) and the public portal stylesheet (``apps/portal/portal.css``, plus ``fonts.css`` and ``portal.js`` when present) for
 the DESIGN.md rules that can be checked without a browser:
 
 1. ``raw-palette``    — raw Tailwind palette utilities (``bg-slate-900``, ``ring-offset-blue-500``,
@@ -48,6 +48,8 @@ DASHBOARD_SRC = Path("apps/dashboard/web/src")
 DASHBOARD_HTML = Path("apps/dashboard/web/index.html")
 PORTAL_CSS = Path("apps/portal/portal.css")
 REQUIRED = (DASHBOARD_SRC, DASHBOARD_HTML, PORTAL_CSS)
+# Portal v2 companions: scanned when present (self-hosted @font-face rules and the enhancement script).
+PORTAL_OPTIONAL = (Path("apps/portal/fonts.css"), Path("apps/portal/portal.js"))
 SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".css", ".html"}
 EXCLUDED_FILES = {Path("styles/tokens.css"), Path("styles/fonts.css")}
 EXCLUDED_NAMES = {"vite-env.d.ts"}
@@ -243,6 +245,15 @@ def walk_sources(root: Path) -> tuple[list[Path], list[Violation]]:
     for single in (DASHBOARD_HTML, PORTAL_CSS):
         if single in valid_required:
             files.append(root / single)
+    for optional in PORTAL_OPTIONAL:
+        link = _symlink_ancestor(root, optional)
+        if link is not None:
+            problems.append(Violation(link.as_posix(), 1, "symlink", "portal path or ancestor is a symlink"))
+        elif (root / optional).exists():
+            if (root / optional).is_file():
+                files.append(root / optional)
+            else:
+                problems.append(Violation(optional.as_posix(), 1, "missing-source", "expected a regular file"))
     return sorted(files), problems
 
 
