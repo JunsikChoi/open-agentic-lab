@@ -74,7 +74,7 @@ export function Panel({
             {title && <h2 className="ods-heading-sm text-fg-primary">{title}</h2>}
             {subtitle && <p className="mt-0.5 ods-caption text-fg-muted">{subtitle}</p>}
           </div>
-          {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+          {action && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{action}</div>}
         </div>
       )}
       <div className={noPad ? '' : 'p-5'}>{children}</div>
