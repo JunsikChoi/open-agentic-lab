@@ -108,9 +108,9 @@ Builders MUST import from `@/design-system` (or `../design-system`) rather than 
 
 | Phase | Status | What exists |
 | --- | --- | --- |
-| Phase 0 · Spec | **Implemented** | This book, `design/tokens.json`, ADR 0006. |
-| Phase 1 · Foundation (`oal-qbo.2`) | **Implemented** | `scripts/build_tokens.py` (stdlib-only; resolves references, fails closed on missing keys/cycles, verifies every `contrast_contracts` pair in Light and Dark) emits `apps/dashboard/web/src/styles/tokens.css` (`:root` / `html.dark` variables, Tailwind v4 `@theme inline` colour utilities such as `bg-canvas`, `bg-surface-1`, `text-fg-primary`, `text-on-accent`, `border-border-default`, `bg-accent`, `bg-accent-hover`, `text-intent-verified-fg`, `.ods-*` typography classes, `.ods-demo-hatch`) and `apps/portal/tokens.css` (`--portal-*`). Radius/space/motion use `--ods-*` names so Tailwind's own `rounded-*`/spacing scale is unchanged. Offline fonts: Pretendard 1.3.9 KS X 1001 subset (400/500/600/700) + JetBrains Mono Latin variable, 1.06 MiB total; weight 650 renders with the 700 face. Vitest + Testing Library test runner. |
-| Phase 2–3 · Primitives & page migration | Planned | `src/design-system/` components; pages still use legacy Tailwind palette classes and `index.css` body/focus colours. `apps/portal/portal.css` does not yet consume `apps/portal/tokens.css`. |
-| Phase 4 · Token linter | Planned | `scripts/check_design_tokens.py`. |
+| Phase 0 · Spec (`oal-qbo.1`) | **Implemented** | This book, `design/tokens.json`, ADR 0006. |
+| Phase 1 · Foundation & Primitives (`oal-qbo.2`–`oal-qbo.5`) | **Implemented** | `scripts/build_tokens.py` (stdlib-only; resolves references, fails closed on missing keys/cycles, verifies every `contrast_contracts` pair in Light and Dark) emits `apps/dashboard/web/src/styles/tokens.css` and `apps/portal/tokens.css`. Offline fonts: Pretendard 1.3.9 KS X 1001 subset (400/500/600/700) + JetBrains Mono Latin variable (1.06 MiB total). All 28 ODS primitives in `apps/dashboard/web/src/design-system/index.ts` (`actions`, `forms`, `surface`, `data`, `navigation`, `overlay` with cyclic Focus Trap & single-flight `ConfirmDialog`, `feedback`), dev-only `/design-system` showcase route, and Vitest + Testing Library suite. |
+| Phase 2–3 · Page migration (`oal-qbo.6`–`oal-qbo.9`) | Planned | Shell, Workspace, Discovery 2.0, Project Workbench 2-column split, and `--viz-*` charts/DAG migration. |
+| Phase 4 · Portal & Token linter (`oal-qbo.10`–`oal-qbo.11`) | Planned | `apps/portal/portal.css` token integration, `scripts/check_design_tokens.py`, A11y browser smoke checks, final cross-review audit. |
 
 Verify: `python3 scripts/build_tokens.py --check && npm --prefix apps/dashboard/web test`.

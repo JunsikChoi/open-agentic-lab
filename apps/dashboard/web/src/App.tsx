@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { LabProvider } from './context/LabContext'
 import { Layout } from './components/Layout'
@@ -10,6 +11,10 @@ import { InputsPage } from './pages/InputsPage'
 import { RunsPage } from './pages/RunsPage'
 import { ActivityPage } from './pages/ActivityPage'
 import { SettingsPage } from './pages/SettingsPage'
+
+const DesignSystemShowcasePage = import.meta.env.DEV
+  ? lazy(() => import('./pages/DesignSystemShowcasePage').then((m) => ({ default: m.DesignSystemShowcasePage })))
+  : null
 
 export function App() {
   return (
@@ -26,6 +31,16 @@ export function App() {
             <Route path="/runs" element={<RunsPage />} />
             <Route path="/activity" element={<ActivityPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            {DesignSystemShowcasePage && (
+              <Route
+                path="/design-system"
+                element={
+                  <Suspense fallback={null}>
+                    <DesignSystemShowcasePage />
+                  </Suspense>
+                }
+              />
+            )}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Layout>
