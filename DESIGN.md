@@ -1,0 +1,103 @@
+# DESIGN.md — Open Agentic Lab Design System (ODS v1.0)
+
+> **Single Source of Truth for Humans & AI Builders.**  
+> Every UI Bead (`ui-new`, `ui-fix`) in `open-agentic-lab` MUST follow this specification, reference semantic tokens generated from [`design/tokens.json`](design/tokens.json), and pass automated token/contrast/accessibility checks.
+
+---
+
+## 1. Brand Identity & Design Principles
+
+**Brand Language**: **Editorial Copper & Warm Archival Stone** (*"Human-Centered Precision · Archival Research Control Room"*, VisualGate Option 4 approved).  
+Both the local React Control Room (`apps/dashboard/web/`) and the static Public Research Portal (`apps/portal/`) share one cohesive visual family derived from `design/tokens.json`.
+
+### Five Non-Negotiable Principles
+1. **Scientific Honesty First (과학적 정직성 우선)**:
+   - Never style unverified LLM proposals (`agent`), synthetic demos (`demo`), or unknown costs (`Unknown`) to look like verified empirical evidence (`verified` / L2–L3).
+   - `demo` outputs and charts MUST always carry explicit `SYNTHETIC DEMO` labeling and visual hatch/pattern distinction.
+   - `holdout` (reserved evaluation samples) MUST always appear visually locked with an amber lock treatment and require an explicit 2-step `ConfirmDialog` before single-use evaluation.
+2. **Semantic Tokens Only — Zero Raw Magic Colors**:
+   - Component code (`*.tsx`, `*.css`) MUST NOT hardcode Tailwind raw palette classes (`bg-slate-*`, `text-blue-*`, `dark:bg-[#...]`) or raw Hex colors.
+   - Always use ODS semantic tokens (`--bg-surface-1`, `--fg-primary`, `--intent-verified-*`, `--viz-series-*`).
+3. **Bilingual Typographic Clarity (KO/EN Parity)**:
+   - Minimum allowed font size anywhere in the UI is **`12px` (`caption`)**. Sub-12px arbitrary sizes (`text-[9px]`, `text-[10px]`, `text-[11px]`) are forbidden.
+   - Korean copy uses `word-break: keep-all`, crisp optical tracking (`-0.025em` to `-0.03em` on display/title), and generous line-height (`1.45–1.6` for prose).
+   - All numeric measurements, hashes, revisions, dates, and MAE/correlation metrics MUST use `--font-mono` with `font-variant-numeric: tabular-nums`.
+4. **Progressive Disclosure & 1-Screen Primary Action**:
+   - Surface the highest-priority human decision (pending G1–G7 gates, checksum errors, 409 conflicts) above the fold.
+   - Break complex multi-step workflows (Workbench, Discovery 2.0) into focused zones with sticky context headers and collapsible inspector rails.
+5. **Accessibility & Offline Sovereignty**:
+   - Strict WCAG 2.2 AA compliance (text ≥ 4.5:1, UI/focus/charts ≥ 3.0:1, verified automatically against `design/tokens.json`).
+   - Full keyboard operation: Focus Trap + `Escape` + focus restoration on every `Modal`, `Drawer`, `ConfirmDialog`, and `CommandPalette`.
+   - Minimum interactive target size: `36×36px` desktop, `44×44px` on coarse pointers (mobile).
+   - Zero external CDN fonts or remote assets (`Content-Security-Policy: font-src 'self' data:`).
+
+---
+
+## 2. Token Architecture (`design/tokens.json`)
+
+| Tier | Namespace | Example | Rule |
+| --- | --- | --- | --- |
+| **Tier 1 · Primitive** | `primitive.*` | `stone.900`, `copper.600`, `space.4` | Raw values only. **Never referenced directly in TSX.** |
+| **Tier 2 · Semantic** | `semantic.{light,dark}.*` | `--bg-canvas`, `--bg-surface-1`, `--fg-primary`, `--intent-verified-fg`, `--viz-series-1` | Automatically switches between Light and Dark modes. **Primary API for components.** |
+| **Tier 3 · Component** | `component.*` | `--btn-height-md`, `--sidebar-expanded`, `--touch-coarse-min` | Governs geometry, layout chrome, and hit targets. |
+
+### Surface Layering (IBM Carbon-inspired, Light & Dark)
+- **Layer 0 (`--bg-canvas`)**: Warm archival stone canvas (`#FAF8F5` light / `#100F0D` dark).
+- **Layer 1 (`--bg-surface-1`)**: Primary cards, panels, sidebar rail (`#FFFFFF` light / `#161412` dark).
+- **Layer 2 (`--bg-surface-2`)**: Nested sub-cards, summary strips, inset sections (`#FCFBFA` light / `#1D1A17` dark).
+- **Subtle (`--bg-surface-subtle`)**: Table headers, segmented control track, hover backgrounds (`#F2EFE9` light / `#26221E` dark).
+- **Overlay (`--bg-elevated` + `--bg-scrim`)**: Modals, drawers, popovers, command palette.
+
+### Domain Semantic Intents (7 Tones + Accent)
+| Intent Token | Scientific / Operational Meaning |
+| --- | --- |
+| `accent` (Editorial Copper) | Brand signature (`#B8431B` light / `#F28B66` dark), primary CTAs, active navigation, focus ring |
+| `verified` (Emerald) | Human-accepted gates (G1–G7), L2/L3 verified records, passed checks |
+| `info` (Blue) | Drafts, active development estimates, neutral informational state |
+| `attention` (Amber) | Pending human review, `changes_requested`, `409 Conflict`, qualified claims |
+| `danger` (Rose) | Failed runs, rejected gates, contradicted claims, safety refusals |
+| `agent` (Violet) | **Model-generated unverified suggestions** (`model_suggestion`, `UNVERIFIED LLM PROPOSAL`) |
+| `demo` (Cyan + Hatch) | **Synthetic fixture / illustrative walkthrough** (never empirical evidence) |
+| `holdout` (Deep Amber + Lock) | **Locked reserved evaluation sample** (single-use, uninspected) |
+
+### Data Visualization Tokens (Okabe-Ito Colorblind-Safe)
+- Use `--viz-series-1` through `--viz-series-8`, `--viz-grid`, `--viz-axis`, `--viz-baseline`.
+- Always pair color with a **secondary visual channel** (stroke dash pattern, point marker shape, or direct text label) so charts and `ProvenanceGraph` edges remain distinguishable without color perception.
+
+---
+
+## 3. Typography & Spacing Scale
+
+- **Font Stacks**:
+  - UI Sans: `"Wanted Sans Variable", "Pretendard Variable", "Pretendard", "Inter", "Noto Sans KR", ...` (self-hosted lightweight subset under `/fonts/`, zero external requests).
+  - Numeric/Code Mono: `"JetBrains Mono", "IBM Plex Mono", ui-monospace, ...` with `tabular-nums`.
+  - Portal Editorial Headings: `"Nanum Myeongjo"` (KO) / `"Baskervville"` (EN).
+- **9-Step Scale**: `display-lg (28px)` → `title-lg (20px)` → `title-md (16px)` → `heading-sm (14px)` → `body-md (14px)` → `body-sm (13px)` → `label-md (13px)` → `caption (12px min)` · `mono-data (12.5px)`.
+- **Spacing Grid**: Strict 4px increments (`4, 8, 12, 16, 20, 24, 32, 40, 48, 64px`).
+
+---
+
+## 4. ODS Component Primitives (`apps/dashboard/web/src/design-system/`)
+
+Builders MUST import from `@/design-system` (or `../design-system`) rather than styling raw `<button>`, `<input>`, `<select>`, `<textarea>`, or ad-hoc overlays.
+
+| Category | Primitives | Key Accessibility & Behavior Contract |
+| --- | --- | --- |
+| **Core Actions** | `Button`, `IconButton`, `ButtonGroup`, `LinkButton` | `variant`: `primary \| secondary \| outline \| ghost \| danger`; `size`: `sm (32px) \| md (36px) \| lg (44px)`; preserves width on `loading` |
+| **Form Controls** | `FormField`, `TextInput`, `TextArea`, `Select`, `Checkbox`, `Switch`, `SegmentedControl` | Automatic `id`/`htmlFor`, `aria-describedby` for hint & error, `aria-invalid`, consistent focus ring |
+| **Surface & Data** | `Surface`, `Panel`, `Badge`, `StatusDot`, `DataTable`, `KeyValueList`, `HashChip`, `CodeBlock` | Layer 1/2 support, tabular numeric alignment, responsive mobile layout, clipboard copy feedback |
+| **Navigation** | `Tabs`, `Stepper`, `Accordion`, `Breadcrumb` | Roving `tabIndex` arrow-key navigation, URL query sync where appropriate, explicit G1–G7 gate status |
+| **Feedback & Overlay** | `Modal`, `ConfirmDialog`, `Drawer`, `AlertBanner`, `ConflictBanner`, `Toast`, `Skeleton`, `EmptyState` | Mandatory Focus Trap, `Escape` close, background scroll lock, focus restoration, `aria-live="polite"` |
+
+---
+
+## 5. Do / Don't Rules for AI Builders & Red-Teamers
+
+- **DO** compose screens from ODS primitives and keep page/feature files under **400 lines**.
+- **DO** test every UI change across `360px`, `768px`, `1024px`, `1440px`, both `Light`/`Dark`, and both `ko`/`en`.
+- **DO** run `VisualGate` (`playbooks/visual-gate.md`) before writing production code for any `ui-new` Bead.
+- **DON'T** write `bg-slate-*`, `text-blue-*`, `dark:bg-[#...]`, or raw Hex literals in TSX files.
+- **DON'T** introduce `text-[9px]`, `text-[10px]`, or `text-[11px]`.
+- **DON'T** create new modals or drawers without Focus Trap, `aria-modal="true"`, and `Escape` handling.
+- **DON'T** load Google Fonts, CDN scripts, or remote icons; all assets must respect `apps/api/server.py` CSP (`'self'`).
+- **DON'T** weaken or obscure `SYNTHETIC DEMO`, `UNVERIFIED LLM PROPOSAL`, `Unknown` cost, or holdout warnings for aesthetics.
