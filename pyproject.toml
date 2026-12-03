@@ -19,7 +19,7 @@ include = ["apps*", "packages*", "workers*", "examples*"]
 
 [tool.setuptools.package-data]
 examples = ["*.json", "*.csv"]
-"apps.dashboard" = ["static/*", "static/assets/*"]
+"apps.dashboard" = ["static/*", "static/assets/*", "static/fonts/*"]
 "apps.portal" = ["*.css"]
 
 [tool.ruff]

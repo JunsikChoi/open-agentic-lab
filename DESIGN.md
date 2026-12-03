@@ -101,3 +101,16 @@ Builders MUST import from `@/design-system` (or `../design-system`) rather than 
 - **DON'T** create new modals or drawers without Focus Trap, `aria-modal="true"`, and `Escape` handling.
 - **DON'T** load Google Fonts, CDN scripts, or remote icons; all assets must respect `apps/api/server.py` CSP (`'self'`).
 - **DON'T** weaken or obscure `SYNTHETIC DEMO`, `UNVERIFIED LLM PROPOSAL`, `Unknown` cost, or holdout warnings for aesthetics.
+
+---
+
+## 6. Implementation Status (ODS v1.0)
+
+| Phase | Status | What exists |
+| --- | --- | --- |
+| Phase 0 · Spec | **Implemented** | This book, `design/tokens.json`, ADR 0006. |
+| Phase 1 · Foundation (`oal-qbo.2`) | **Implemented** | `scripts/build_tokens.py` (stdlib-only; resolves references, fails closed on missing keys/cycles, verifies every `contrast_contracts` pair in Light and Dark) emits `apps/dashboard/web/src/styles/tokens.css` (`:root` / `html.dark` variables, Tailwind v4 `@theme inline` colour utilities such as `bg-canvas`, `bg-surface-1`, `text-fg-primary`, `text-on-accent`, `border-border-default`, `bg-accent`, `bg-accent-hover`, `text-intent-verified-fg`, `.ods-*` typography classes, `.ods-demo-hatch`) and `apps/portal/tokens.css` (`--portal-*`). Radius/space/motion use `--ods-*` names so Tailwind's own `rounded-*`/spacing scale is unchanged. Offline fonts: Pretendard 1.3.9 KS X 1001 subset (400/500/600/700) + JetBrains Mono Latin variable, 1.06 MiB total; weight 650 renders with the 700 face. Vitest + Testing Library test runner. |
+| Phase 2–3 · Primitives & page migration | Planned | `src/design-system/` components; pages still use legacy Tailwind palette classes and `index.css` body/focus colours. `apps/portal/portal.css` does not yet consume `apps/portal/tokens.css`. |
+| Phase 4 · Token linter | Planned | `scripts/check_design_tokens.py`. |
+
+Verify: `python3 scripts/build_tokens.py --check && npm --prefix apps/dashboard/web test`.

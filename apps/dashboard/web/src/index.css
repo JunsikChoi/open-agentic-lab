@@ -1,13 +1,17 @@
 @import "tailwindcss";
+/* ODS tokens are generated from design/tokens.json by scripts/build_tokens.py. */
+@import "./styles/tokens.css";
+@import "./styles/fonts.css";
+
+/* Tests and static public assets (font licenses) are not UI source; keep their text out of utility generation. */
+@source not "./**/__tests__";
+@source not "./test";
+@source not "../public";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  :root {
-    --font-sans: "Inter", "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-    --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  }
-
+  /* --font-sans / --font-mono come from ./styles/tokens.css (ODS primitive.font). */
   html {
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
