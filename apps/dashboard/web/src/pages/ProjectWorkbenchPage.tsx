@@ -132,7 +132,9 @@ function ProjectWorkbenchView({ projectId }: { projectId: string | undefined }) 
         </Panel>
       )}
 
-      {tab === 'timeline' && <JournalTab records={records} lang={lang} onInspect={setSelectedRecordId} />}
+      {tab === 'timeline' && (
+        <JournalTab records={records} lang={lang} isSynthetic={wb.evidence.synthetic} onInspect={setSelectedRecordId} />
+      )}
 
       {tab === 'manuscript' && (
         <ManuscriptTab
@@ -161,6 +163,7 @@ function ProjectWorkbenchView({ projectId }: { projectId: string | undefined }) 
         record={selectedRecord}
         allRecords={records}
         lang={lang}
+        isSynthetic={wb.evidence.synthetic}
         onClose={() => setSelectedRecordId(null)}
         onSelectRecord={setSelectedRecordId}
       />

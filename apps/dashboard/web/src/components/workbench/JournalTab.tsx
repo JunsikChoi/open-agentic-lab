@@ -16,7 +16,17 @@ function matches(filter: JournalFilter, r: LabRecord): boolean {
   return DECISION_KINDS.has(r.kind)
 }
 
-export function JournalTab({ records, lang, onInspect }: { records: LabRecord[]; lang: Lang; onInspect: (id: string) => void }) {
+export function JournalTab({
+  records,
+  lang,
+  isSynthetic = false,
+  onInspect,
+}: {
+  records: LabRecord[]
+  lang: Lang
+  isSynthetic?: boolean
+  onInspect: (id: string) => void
+}) {
   const [filter, setFilter] = useState<JournalFilter>('all')
   const rows = [...records].reverse().filter((r) => matches(filter, r))
   return (
@@ -42,6 +52,7 @@ export function JournalTab({ records, lang, onInspect }: { records: LabRecord[];
       <ul className="divide-y divide-border-subtle">
         {rows.map((r) => {
           const why = r.payload.rationale || r.payload.reason
+          const syntheticRecord = r.payload.evidence_class === 'demo' || (isSynthetic && r.kind === 'export_approval')
           return (
             <li key={r.id}>
               <button
@@ -53,7 +64,7 @@ export function JournalTab({ records, lang, onInspect }: { records: LabRecord[];
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="ods-mono-data font-semibold text-fg-muted">r{r.revision}</span>
                     <span className="ods-heading-sm text-fg-primary [overflow-wrap:anywhere]">{recordTitle(r, lang)}</span>
-                    <Badge tone={honestTone(statusTone(r.standing), r.payload.evidence_class === 'demo')}>{STANDINGS_LABEL[r.standing ?? 'recorded']?.[lang] ?? r.standing}</Badge>
+                    <Badge tone={honestTone(statusTone(r.standing), syntheticRecord)}>{STANDINGS_LABEL[r.standing ?? 'recorded']?.[lang] ?? r.standing}</Badge>
                     {r.payload.evidence_class && <Badge tone={statusTone(r.payload.evidence_class)}>{r.payload.evidence_class}</Badge>}
                   </div>
                   <div className="mt-0.5 ods-caption text-fg-muted [overflow-wrap:anywhere]">

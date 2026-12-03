@@ -16,24 +16,27 @@ function RecordInspectorBody({
   record,
   allRecords,
   lang,
+  isSynthetic = false,
   onSelectRecord,
 }: {
   record: LabRecord
   allRecords: LabRecord[]
   lang: Lang
+  isSynthetic?: boolean
   onSelectRecord: (id: string) => void
 }) {
   const payload = record.payload ?? {}
   const byId = new Map(allRecords.map((r) => [r.id, r]))
   const refs = collectRecordRefs(payload, byId)
   const isProvider = record.kind === 'provider_run' || record.kind === 'provider_reservation'
+  const syntheticRecord = payload.evidence_class === 'demo' || (isSynthetic && record.kind === 'export_approval')
 
   return (
     <div className="space-y-5">
       <header className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone="info">rev {record.revision}</Badge>
-          <Badge tone={honestTone(statusTone(record.standing), payload.evidence_class === 'demo')}>
+          <Badge tone={honestTone(statusTone(record.standing), syntheticRecord)}>
             {STANDINGS_LABEL[record.standing ?? 'recorded']?.[lang] ?? record.standing}
           </Badge>
           {payload.evidence_class && <Badge tone={statusTone(payload.evidence_class)}>{payload.evidence_class}</Badge>}
@@ -116,12 +119,14 @@ export function RecordDrawer({
   record,
   allRecords,
   lang,
+  isSynthetic = false,
   onClose,
   onSelectRecord,
 }: {
   record: LabRecord | null
   allRecords: LabRecord[]
   lang: Lang
+  isSynthetic?: boolean
   onClose: () => void
   onSelectRecord: (id: string) => void
 }) {
@@ -135,7 +140,15 @@ export function RecordDrawer({
       subtitle={record ? `${record.kind} · r${record.revision}` : undefined}
       closeLabel={t(lang, '닫기', 'Close')}
     >
-      {record && <RecordInspectorBody record={record} allRecords={allRecords} lang={lang} onSelectRecord={onSelectRecord} />}
+      {record && (
+        <RecordInspectorBody
+          record={record}
+          allRecords={allRecords}
+          lang={lang}
+          isSynthetic={isSynthetic}
+          onSelectRecord={onSelectRecord}
+        />
+      )}
     </Drawer>
   )
 }

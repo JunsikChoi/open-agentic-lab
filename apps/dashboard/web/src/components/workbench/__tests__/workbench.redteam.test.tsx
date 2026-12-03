@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, buildPublicManifestPreview, decideGate, fetchProjectWorkbench, submitStageArtifact } from '../../../api'
 import { useLab } from '../../../context/LabContext'
 import { ProjectWorkbenchPage } from '../../../pages/ProjectWorkbenchPage'
-import type { ProjectWorkbench, ReproductionReport } from '../../../types'
+import type { LabRecord, ProjectWorkbench, ReproductionReport } from '../../../types'
 import { PublicManifestModal } from '../../PublicManifestModal'
+import { RecordDrawer } from '../../RecordDrawer'
 import { ExportPanel } from '../ExportPanel'
 import { IndependentReproductionCard } from '../IndependentReproductionCard'
 import { JournalTab } from '../JournalTab'
@@ -259,6 +260,28 @@ describe('red-team 5 · synthetic evidence is never styled as verified', () => {
         onApprove={vi.fn()} onWrite={vi.fn()} onOpenManifest={vi.fn()} />,
     )
     expect(panel.container.querySelector('[data-tone="verified"]')).toBeNull()
+
+    // Workflow records export_approval without payload.evidence_class; synthetic studies must still avoid verified styling.
+    const exportApproval: LabRecord = {
+      id: 'exp-1',
+      project_id: 'proj-1',
+      revision: 7,
+      kind: 'export_approval',
+      created_at: '2026-01-03T00:00:00Z',
+      sha256: 'f'.repeat(64),
+      standing: 'current_export_approval',
+      payload: { actor: 'reviewer', rationale: 'Walkthrough bundle approved for local review', rights_checked: true },
+    }
+    const journal = render(<JournalTab records={[exportApproval]} lang="en" isSynthetic onInspect={vi.fn()} />)
+    expect(journal.container.querySelector('[data-tone="verified"]')).toBeNull()
+    expect(journal.container.querySelector('[data-tone="demo"]')).not.toBeNull()
+
+    render(
+      <RecordDrawer record={exportApproval} allRecords={[exportApproval]} lang="en" isSynthetic onClose={vi.fn()} onSelectRecord={vi.fn()} />,
+    )
+    const drawer = screen.getByRole('dialog', { name: 'Immutable Record Inspector' })
+    expect(drawer.querySelector('[data-tone="verified"]')).toBeNull()
+    expect(drawer.querySelector('[data-tone="demo"]')).not.toBeNull()
   })
 })
 
