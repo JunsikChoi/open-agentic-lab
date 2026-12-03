@@ -1,105 +1,119 @@
+@import "./tokens.css";
+/* Public Research Portal — ODS v1.0 "Editorial Copper & Warm Archival Stone".
+ * Every colour, font stack, radius and spacing step comes from the shared --portal-* tokens that
+ * scripts/build_tokens.py generates into ./tokens.css (Light and Dark). No raw hex literals here:
+ * python3 scripts/check_design_tokens.py enforces it. */
 :root {
   color-scheme: light dark;
-  --paper: #f7f5ed;
-  --ink: #183d32;
-  --secondary: #535e54;
-  --rule: #c8cec2;
-  --cover: #154a3d;
-  --cream: #f8f4db;
-  --lime: #d4e98a;
   --inset: clamp(1.1rem, 4.2vw, 3rem);
-  font: 100%/1.58 "Instrument Sans", "Noto Sans CJK KR", system-ui, sans-serif;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --paper: #17221d; --ink: #ecf1e5; --secondary: #bbc9be; --rule: #506454; --cover: #163d33 }
+  --focus-ring: var(--portal-ink);
+  --book-face: color-mix(in srgb, var(--portal-cream) 72%, var(--portal-highlight));
+  --book-spine: color-mix(in srgb, var(--portal-highlight) 55%, var(--portal-cover));
+  --book-ink: var(--portal-cover);
+  --book-edge-dark: color-mix(in srgb, var(--portal-cover) 70%, var(--portal-highlight));
+  --book-edge-light: color-mix(in srgb, var(--portal-cream) 88%, var(--portal-highlight));
+  --book-shadow: color-mix(in srgb, var(--portal-cover) 62%, black);
+  font: 100%/1.58 var(--portal-font-sans);
 }
 * { box-sizing: border-box }
-body { margin: 0; color: var(--ink); background: var(--paper); overflow-wrap: anywhere }
+body { margin: 0; color: var(--portal-ink); background: var(--portal-paper); overflow-wrap: anywhere }
 p, h1, h2, ul, dl, dd { margin: 0 }
 :lang(ko) { word-break: keep-all }
 a { color: inherit; text-underline-offset: .21em }
 a:hover { text-decoration-thickness: .13em }
+:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px }
 a:focus-visible { outline: 3px solid currentColor; outline-offset: 3px }
+.cover a:focus-visible, .cover :focus-visible { outline-color: var(--portal-cream) }
+.filters [aria-current]:focus-visible, .badge.level:focus-visible { outline-color: var(--focus-ring) }
 .frame { max-width: 72rem; margin-inline: auto; padding-inline: var(--inset) }
-header { border-bottom: 1px solid var(--rule) }
-.masthead { min-height: 4.5rem; display: flex; gap: 1.6rem; align-items: center }
-.brand { display: inline-flex; flex: 1; align-items: center; gap: .7rem; font: 650 clamp(1.2rem, 2.7vw, 1.72rem)/1.15 "Instrument Sans", Arial, sans-serif; letter-spacing: -.055em; text-decoration: none; white-space: nowrap }
+header { border-bottom: 1px solid var(--portal-rule) }
+.masthead { min-height: 4.5rem; display: flex; gap: var(--portal-space-6); align-items: center }
+.brand { display: inline-flex; flex: 1; align-items: center; gap: var(--portal-space-3); font: 650 clamp(1.2rem, 2.7vw, 1.72rem)/1.15 var(--portal-font-sans); letter-spacing: -.055em; text-decoration: none; white-space: nowrap }
 .mark { display: inline-flex; align-items: flex-end; width: 2rem; height: 1.65rem; gap: .2rem; transform: skew(-12deg) }
-.mark i { width: .45rem; background: currentColor; height: 34% }
+.mark i { width: .45rem; background: var(--portal-cover); height: 34% }
 .mark i:nth-child(2) { height: 64% }
 .mark i:nth-child(3) { height: 100% }
 nav { display: flex; align-items: center; flex-wrap: wrap }
-.masthead nav { gap: 1.2rem; font-size: .92rem; font-weight: 550 }
+.masthead nav { gap: var(--portal-space-5); font-size: .92rem; font-weight: 550 }
 .masthead nav a { min-height: 2.75rem; display: inline-flex; align-items: center; text-decoration: none }
 .masthead nav a[aria-current], .masthead nav a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .4em }
-.masthead .languages { font: .86rem/1.3 "IBM Plex Mono", monospace; border-left: 1px solid var(--rule); padding-left: 1rem; gap: .35rem }
-.languages span { color: var(--secondary) }
-h1, h2 { font-family: "Nanum Myeongjo", "Noto Serif CJK KR", Georgia, serif; font-weight: 550; line-height: 1.22; letter-spacing: -.055em }
-:lang(en) h1, :lang(en) h2 { font-family: "Baskervville", Georgia, serif; font-weight: 500; letter-spacing: -.04em }
-.cover { background: var(--cover); color: var(--cream) }
+.masthead .languages { font: .86rem/1.3 var(--portal-font-mono); border-left: 1px solid var(--portal-rule); padding-left: var(--portal-space-4); gap: .35rem }
+.languages span { color: var(--portal-secondary) }
+h1, h2 { font-family: var(--portal-font-serif-ko); font-weight: 550; line-height: 1.22; letter-spacing: -.055em }
+:lang(en) h1, :lang(en) h2 { font-family: var(--portal-font-serif-en); font-weight: 500; letter-spacing: -.04em }
+.cover { background: var(--portal-cover); color: var(--portal-cream) }
 .cover-inner { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(12rem, .8fr); gap: 6%; align-items: center; padding-block: clamp(2rem, 4vw, 3.9rem) }
 .cover-copy { max-width: 48rem }
 .cover h1 { font-size: clamp(2.65rem, 6.3vw, 5.1rem); line-height: 1.15; text-wrap: balance; letter-spacing: -.08em }
 :lang(en) .cover h1 { letter-spacing: -.055em; line-height: 1.02 }
-.cover-copy > p:last-child { max-width: 43rem; margin-top: 1rem; font-size: clamp(1rem, 1.6vw, 1.12rem) }
-.eyebrow { font-size: .78rem; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; margin-bottom: .8rem }
-.cover .eyebrow { color: var(--lime); display: flex; align-items: center; gap: .7rem }
+.cover-copy > p:last-child { max-width: 43rem; margin-top: var(--portal-space-4); font-size: clamp(1rem, 1.6vw, 1.12rem) }
+.eyebrow { font-size: .78rem; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; margin-bottom: var(--portal-space-3) }
+.cover .eyebrow { color: var(--portal-highlight); display: flex; align-items: center; gap: var(--portal-space-3) }
 .cover .eyebrow::before { content: ""; background: currentColor; width: 1.8rem; height: 1px }
-.cover-art { display: grid; place-items: center; padding: .5rem }
+.cover-art { display: grid; place-items: center; padding: var(--portal-space-2) }
+/* Archival volume: a bound catalogue book drawn entirely from tokens (face, spine, page edges). */
 .volume {
   display: flex; flex-direction: column; justify-content: space-between; position: relative;
   width: 8.4rem; height: 10.45rem; padding: .75rem .65rem .55rem;
-  transform: rotate(9deg); background: #e2e9b0; color: #244a36;
-  border-left: .72rem solid #a0b576; box-shadow: 1px 2px #809267, 3px 3px #f4edcd, 5px 5px #7d845f, 7px 7px #e5e0bd, 13px 14px #123a30;
-  font: 600 .75rem/1.2 Georgia, "Noto Serif CJK KR", serif;
+  transform: rotate(9deg); background: var(--book-face); color: var(--book-ink);
+  border-left: .72rem solid var(--book-spine); border-radius: 0 var(--portal-radius-xs) var(--portal-radius-xs) 0;
+  box-shadow: 1px 2px var(--book-edge-dark), 3px 3px var(--book-edge-light), 5px 5px var(--book-edge-dark),
+    7px 7px var(--book-edge-light), 13px 14px var(--book-shadow);
+  font: 600 .75rem/1.2 var(--portal-font-serif-en);
 }
-.volume span:last-child { border-top: 1px solid #708563; padding-top: .33rem }
-.volume strong { position: absolute; inset: .9rem 0 0; text-align: center; font: italic 8.2rem/1 Georgia, serif; transform: rotate(-9deg) }
-.catalogue { padding-block: 2rem }
-.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem }
+.volume span:last-child { border-top: 1px solid color-mix(in srgb, var(--book-ink) 55%, transparent); padding-top: .33rem }
+.volume strong { position: absolute; inset: .9rem 0 0; text-align: center; font: italic 8.2rem/1 var(--portal-font-serif-en); transform: rotate(-9deg); color: color-mix(in srgb, var(--book-ink) 82%, transparent) }
+.catalogue { padding-block: var(--portal-space-8) }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--portal-space-4) }
 .section-head h2 { font-size: clamp(1.6rem, 3.4vw, 2.35rem) }
-.section-head p, .meta, .domain, .question-row small, footer { color: var(--secondary); font-size: .9rem }
+.section-head p, .meta, .domain, .question-row small, footer { color: var(--portal-secondary); font-size: .9rem }
 .filters { gap: .42rem; margin: .9rem 0 1.05rem }
-.filters a { padding: .23rem .72rem; border: 1px solid var(--rule); border-radius: 2px; text-decoration: none; color: var(--secondary); font-size: .9rem }
-.filters [aria-current] { background: var(--ink); border-color: var(--ink); color: var(--paper) }
+.filters a { padding: .23rem .72rem; border: 1px solid var(--portal-rule); border-radius: var(--portal-radius-xs); text-decoration: none; color: var(--portal-secondary); font-size: .9rem }
+.filters [aria-current] { background: var(--portal-ink); border-color: var(--portal-ink); color: var(--portal-paper) }
 .filters a:hover { text-decoration: underline }
-.questions { padding: 0; list-style: none; border-top: 2px solid var(--ink) }
-.questions li { border-bottom: 1px solid var(--rule) }
-.question-row { display: grid; grid-template-columns: minmax(5rem, 16%) 1fr auto; gap: 1rem; align-items: baseline; padding: 1rem 0; text-decoration: none }
+.questions { padding: 0; list-style: none; border-top: 2px solid var(--portal-ink) }
+.questions li { border-bottom: 1px solid var(--portal-rule) }
+.question-row { display: grid; grid-template-columns: minmax(5rem, 16%) 1fr auto; gap: var(--portal-space-4); align-items: baseline; padding: var(--portal-space-4) 0; text-decoration: none }
 .question-row:hover strong { text-decoration: underline; text-underline-offset: .17em }
 .question-name { display: grid; gap: .23rem }
-.question-name strong { font: 580 clamp(1.03rem, 2.1vw, 1.45rem)/1.4 "Noto Sans CJK KR", system-ui, sans-serif; letter-spacing: -.04em }
+.question-name strong { font: 580 clamp(1.03rem, 2.1vw, 1.45rem)/1.4 var(--portal-font-sans); letter-spacing: -.04em }
 .question-name small { font-size: .82rem }
-.arrow { font: 1.3rem/1 Georgia, serif; align-self: center }
-.reading { max-width: 58rem; padding-block: 2.5rem 3rem }
+.arrow { font: 1.3rem/1 var(--portal-font-serif-en); align-self: center; color: var(--portal-cover) }
+.reading { max-width: 58rem; padding-block: var(--portal-space-10) var(--portal-space-12) }
 .reading h1 { font-size: clamp(2rem, 5vw, 3.75rem); margin-bottom: 1.1rem }
 .reading h2 { font-size: clamp(1.35rem, 3vw, 1.85rem); margin-bottom: .65rem }
-.reading section { margin-top: 2rem; border-top: 1px solid var(--rule); padding-top: 1rem }
+.reading section { margin-top: var(--portal-space-8); border-top: 1px solid var(--portal-rule); padding-top: var(--portal-space-4) }
 .reading .meta { margin-bottom: .7rem }
 .reading li, .reading p { max-width: 80ch }
 .reading p + p, .reading li + li { margin-top: .6rem }
-.reading ul { padding-inline-start: 1.25rem; margin-bottom: .7rem }
-.original { display: block; color: var(--secondary); font-size: .92rem; margin-top: .25rem }
-.empty { border-top: 2px solid var(--ink); padding-block: 1.4rem; margin-top: 1rem }
+.reading ul { padding-inline-start: var(--portal-space-5); margin-bottom: .7rem }
+.original { display: block; color: var(--portal-secondary); font-size: .92rem; margin-top: var(--portal-space-1) }
+.empty { border-top: 2px solid var(--portal-ink); padding-block: 1.4rem; margin-top: var(--portal-space-4) }
 dl { display: grid; grid-template-columns: minmax(6rem, 12rem) 1fr; gap: .4rem 1rem; margin: .65rem 0 1rem }
 dt { font-weight: 550 }
-footer { border-top: 1px solid var(--rule); padding-block: 1.3rem }
-.results { padding: 0; list-style: none; border-top: 2px solid var(--ink); margin-top: 1rem }
+footer { border-top: 1px solid var(--portal-rule); padding-block: 1.3rem }
+.results { padding: 0; list-style: none; border-top: 2px solid var(--portal-ink); margin-top: var(--portal-space-4) }
 .reading .results { padding: 0 }
-.results li { border-bottom: 1px solid var(--rule) }
+.results li { border-bottom: 1px solid var(--portal-rule) }
 .reading .results li + li { margin-top: 0 }
 .result-row { display: grid; gap: .45rem; padding: .9rem 0; text-decoration: none }
 .result-row:hover strong { text-decoration: underline; text-underline-offset: .17em }
-.result-row strong { font: 580 clamp(1rem, 2vw, 1.3rem)/1.4 "Noto Sans CJK KR", system-ui, sans-serif; letter-spacing: -.03em }
+.result-row strong { font: 580 clamp(1rem, 2vw, 1.3rem)/1.4 var(--portal-font-sans); letter-spacing: -.03em }
 .badges { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .6rem }
 .result-row .badges { margin: 0 }
-.badge { display: inline-block; padding: .08rem .55rem; border: 1px solid var(--rule); border-radius: 2px; font: 600 .78rem/1.5 "IBM Plex Mono", monospace; color: var(--secondary) }
-.badge.outcome-supportive, .badge.outcome-contradictory, .badge.outcome-null, .badge.outcome-inconclusive { border-color: var(--ink); color: var(--ink) }
-.badge.level { background: var(--ink); border-color: var(--ink); color: var(--paper) }
-.badge.status-corrected, .badge.status-retracted { border-style: dashed; border-color: var(--ink); color: var(--ink) }
-.banner { border: 1px solid var(--ink); border-left-width: .4rem; padding: .7rem .9rem; margin-bottom: 1rem }
+.badge { display: inline-block; padding: .08rem .55rem; border: 1px solid var(--portal-rule); border-radius: var(--portal-radius-xs); font: 600 .78rem/1.5 var(--portal-font-mono); color: var(--portal-secondary) }
+.badge.outcome-supportive, .badge.outcome-contradictory, .badge.outcome-null, .badge.outcome-inconclusive { border-color: var(--portal-ink); color: var(--portal-ink) }
+.badge.level { background: var(--portal-ink); border-color: var(--portal-ink); color: var(--portal-paper) }
+.badge.status-corrected, .badge.status-retracted { border-style: dashed; border-color: var(--portal-ink); color: var(--portal-ink) }
+.banner { border: 1px solid var(--portal-ink); border-left-width: .4rem; border-left-color: var(--portal-cover); padding: .7rem .9rem; margin-bottom: var(--portal-space-4) }
 .banner.status-retracted { border-style: double; border-left-style: solid }
-code { font: .82rem/1.4 "IBM Plex Mono", monospace; overflow-wrap: anywhere }
+code { font: .82rem/1.4 var(--portal-font-mono); overflow-wrap: anywhere }
+@media (prefers-color-scheme: dark) {
+  /* --portal-* values switch in ./tokens.css; keep the brand mark and accents legible on dark paper. */
+  .mark i { background: var(--portal-highlight) }
+  .arrow { color: var(--portal-highlight) }
+  .banner { border-left-color: var(--portal-highlight) }
+}
 @media (max-width: 39rem) {
   .masthead { display: grid; grid-template-columns: 1fr auto; gap: .1rem .8rem; padding-block: .6rem .1rem }
   .masthead > nav:not(.languages) { grid-column: 1/-1; grid-row: 2; gap: 1.15rem }
@@ -111,10 +125,10 @@ code { font: .82rem/1.4 "IBM Plex Mono", monospace; overflow-wrap: anywhere }
   .question-row .domain { grid-column: 1 }
   .question-row .question-name { grid-column: 1 }
   .question-row .arrow { grid-column: 2; grid-row: 1/3 }
-  .reading { padding-block: 1.5rem 2rem }
+  .reading { padding-block: var(--portal-space-6) var(--portal-space-8) }
 }
 @media (pointer: coarse) {
-  .filters a, .languages a { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center }
+  .filters a, .languages a { min-width: 2.75rem; min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center }
 }
 @media (max-width: 23rem) {
   .masthead { gap: .1rem .4rem }

@@ -107,7 +107,7 @@ export function Tabs({
               if (!item.disabled) onChange(item.id)
             }}
             onKeyDown={(event) => handleKeyDown(event, index)}
-            className={`ods-label-md inline-flex min-h-[var(--btn-height-md)] shrink-0 items-center gap-2 whitespace-nowrap px-3.5 py-2 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${stateClasses}`}
+            className={`ods-label-md inline-flex min-h-[var(--btn-height-md)] [@media(pointer:coarse)]:min-h-[var(--touch-coarse-min)] shrink-0 items-center gap-2 whitespace-nowrap px-3.5 py-2 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${stateClasses}`}
           >
             <span>{item.label}</span>
             {item.badge !== undefined && (

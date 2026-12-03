@@ -11,6 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from urllib.parse import urlsplit
 
 from apps.api.server import LabHandler
 from packages.discovery.arxiv import ArxivLookup
@@ -54,6 +55,149 @@ def _assert_no_overflow(page, label: str) -> None:
     assert metrics["scrollWidth"] <= metrics["innerWidth"], (
         f"Horizontal overflow at {label}: scrollWidth={metrics['scrollWidth']} > innerWidth={metrics['innerWidth']}"
     )
+
+
+# ODS v1.0 (DESIGN.md §1 principle 5) WCAG 2.2 AA + offline-sovereignty audit helpers.
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+LOCAL_SCHEMES = {"data", "blob", "about", "chrome", "chrome-extension"}
+
+_A11Y_AUDIT_JS = """
+() => {
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'
+      && Number(s.opacity) > 0 && !el.closest('[aria-hidden="true"], .sr-only, [hidden]');
+  };
+  const smallText = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const text = node.textContent.trim();
+    const el = node.parentElement;
+    if (!text || !el || !visible(el)) continue;
+    const size = parseFloat(getComputedStyle(el).fontSize);
+    if (size < 11.5) smallText.push(`${el.tagName.toLowerCase()} ${size}px "${text.slice(0, 40)}"`);
+  }
+  const smHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--btn-height-sm'));
+  const targets = [];
+  for (const el of document.querySelectorAll('button, [role="tab"], nav a')) {
+    if (!visible(el) || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+    const minHeight = parseFloat(getComputedStyle(el).minHeight);
+    targets.push({
+      name: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40),
+      tag: el.tagName.toLowerCase(),
+      role: el.getAttribute('role') || '',
+      height: Math.round(el.getBoundingClientRect().height * 10) / 10,
+      compact: el.tagName === 'BUTTON' && !el.getAttribute('role') && minHeight === smHeight,
+    });
+  }
+  return { smallText, targets, coarse: matchMedia('(pointer: coarse)').matches };
+}
+"""
+
+
+def _track_offline(context, external: list[str]) -> None:
+    """Record every browser request that leaves the loopback interface (CDN fonts, scripts, beacons)."""
+
+    def _on_request(request) -> None:
+        parts = urlsplit(request.url)
+        if parts.scheme in LOCAL_SCHEMES:
+            return
+        if (parts.hostname or "") not in LOOPBACK_HOSTS:
+            external.append(request.url)
+
+    context.on("request", _on_request)
+
+
+def _audit_targets_and_type(page, label: str, *, coarse: bool) -> None:
+    report = page.evaluate(_A11Y_AUDIT_JS)
+    assert not report["smallText"], f"Rendered text below 12px at {label}: {report['smallText'][:8]}"
+    assert report["targets"], f"No interactive targets found at {label}"
+    assert report["coarse"] is coarse, f"pointer:coarse={report['coarse']} at {label}, expected {coarse}"
+    offenders = []
+    for target in report["targets"]:
+        if coarse:
+            floor = 43.5  # --touch-coarse-min 44px on coarse pointers (DESIGN.md §1.5)
+        elif target["compact"]:
+            # DESIGN.md §4 compact `size="sm"` (32px) buttons: hold them to WCAG 2.2 SC 2.5.8 (24px).
+            floor = 23.5
+        else:
+            floor = 35.5  # --touch-desktop-min 36px for primary buttons, tabs and nav links
+        if target["height"] < floor:
+            offenders.append(f"{target['tag']}[{target['role']}] {target['height']}px < {floor} {target['name']!r}")
+    compact = sum(t["compact"] for t in report["targets"])
+    print(f"  a11y {label}: {len(report['targets'])} targets ({compact} compact sm), 0 sub-12px text nodes")
+    assert not offenders, f"Touch targets below the ODS floor at {label}: {offenders}"
+
+
+def _a11y_offline_audit(browser, root: str, external: list[str]) -> None:
+    """WCAG 2.2 AA landmarks, skip link, modal focus trap/restoration, type floor and target sizes."""
+    from playwright.sync_api import expect
+
+    # Desktop fine pointer (1280px).
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    _track_offline(context, external)
+    page = context.new_page()
+    page.goto(f"{root}/?lang=en")
+    _set_lang(page, "en")
+    expect(page.get_by_role("heading", name="Research Workspace")).to_be_visible()
+
+    # Landmark + skip link: <a href="#main-content"> moves focus into <main id="main-content">.
+    assert page.locator("main#main-content").count() == 1, "Missing <main id='main-content'> landmark"
+    skip = page.locator('a[href="#main-content"]')
+    assert skip.count() == 1, "Missing skip link to #main-content"
+    page.reload()  # fresh document: nothing focused, so the first Tab stop is the skip link
+    expect(page.get_by_role("heading", name="Research Workspace")).to_be_visible()
+    page.keyboard.press("Tab")
+    assert page.evaluate("() => document.activeElement?.getAttribute('href')") == "#main-content", (
+        "Skip link is not the first Tab stop"
+    )
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => document.activeElement?.id === 'main-content'")
+
+    # Modal focus trap + Escape + focus restoration to the exact opener element.
+    opener = page.get_by_role("button", name="New Study", exact=True)
+    opener.evaluate("el => { window.__odsOpener = el }")
+    opener.focus()
+    page.keyboard.press("Enter")
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_be_visible()
+    assert dialog.get_attribute("aria-modal") == "true", "Dialog lacks aria-modal='true'"
+    focusables = dialog.evaluate(
+        "d => d.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), "
+        "select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])').length"
+    )
+    page.evaluate("() => { window.__odsVisited = new Set() }")
+    for step in range(focusables + 2):
+        page.keyboard.press("Tab")
+        inside = dialog.evaluate("d => { window.__odsVisited.add(document.activeElement); "
+                                 "return d.contains(document.activeElement) }")
+        assert inside, f"Focus escaped the dialog after Tab #{step + 1}"
+    visited = page.evaluate("() => window.__odsVisited.size")
+    assert visited >= min(focusables, 2), f"Tab did not cycle through the dialog ({visited} distinct stops)"
+    page.keyboard.press("Shift+Tab")
+    assert dialog.evaluate("d => d.contains(document.activeElement)"), "Focus escaped the dialog on Shift+Tab"
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    page.wait_for_function("() => document.activeElement === window.__odsOpener")
+    print("  a11y: skip link, landmark, dialog focus trap, Escape and focus restoration verified")
+
+    for route in ("/", "/discover"):
+        page.goto(f"{root}{route}")
+        page.wait_for_timeout(250)
+        _audit_targets_and_type(page, f"desktop 1280 {route}", coarse=False)
+    context.close()
+
+    # Coarse pointer / touch (360px mobile emulation).
+    context = browser.new_context(viewport={"width": 360, "height": 800}, has_touch=True, is_mobile=True)
+    _track_offline(context, external)
+    page = context.new_page()
+    for route in ("/?lang=en", "/discover"):
+        page.goto(f"{root}{route}")
+        page.wait_for_timeout(250)
+        _audit_targets_and_type(page, f"coarse 360 {route}", coarse=True)
+    context.close()
 
 
 def _set_lang(page, lang: str) -> None:
@@ -113,7 +257,9 @@ def check() -> None:
             try:
                 with sync_playwright() as playwright:
                     with playwright.chromium.launch() as browser:
+                        external_requests: list[str] = []
                         context = browser.new_context()
+                        _track_offline(context, external_requests)
                         page = context.new_page()
 
                         def _on_console(msg) -> None:
@@ -594,6 +740,15 @@ def check() -> None:
                         )
                         page.keyboard.press("Enter")
                         expect(page.get_by_role("heading", name="Settings & Operational Status")).to_be_visible()
+
+                        # ------------------------------------------------------------------
+                        # 10. WCAG 2.2 AA + offline sovereignty audit (ODS v1.0, DESIGN.md §1.5)
+                        # ------------------------------------------------------------------
+                        _a11y_offline_audit(browser, root, external_requests)
+                        assert not external_requests, (
+                            f"Offline sovereignty violated: non-loopback requests {sorted(set(external_requests))[:8]}"
+                        )
+                        print("Passed WCAG 2.2 AA & offline sovereignty audit (0 non-loopback requests)")
 
                         assert not page_errors, f"Uncaught page errors detected: {page_errors}"
                         assert not console_errors, f"Console errors detected: {console_errors}"

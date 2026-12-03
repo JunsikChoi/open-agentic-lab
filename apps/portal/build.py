@@ -366,7 +366,9 @@ def build(output: Path, *, results_dir: Path | None = None) -> None:
     by_id = {m["manifest_id"]: m for m in manifests}
     superseded_by = {m["supersedes_manifest_id"]: m["manifest_id"] for m in manifests if "supersedes_manifest_id" in m}
     known = {row["id"]: row for row in rows}
-    pages = {"portal.css": files("apps.portal").joinpath("portal.css").read_text(encoding="utf-8")}
+    # portal.css `@import`s the generated ODS tokens (scripts/build_tokens.py); both ship byte-for-byte.
+    stylesheets = files("apps.portal")
+    pages = {name: stylesheets.joinpath(name).read_text(encoding="utf-8") for name in ("tokens.css", "portal.css")}
 
     def add(name: str, content: str) -> None:
         if name in pages:

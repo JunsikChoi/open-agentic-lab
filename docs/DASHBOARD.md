@@ -59,6 +59,27 @@ File status and SQLite state are read independently. A preparation adapter verif
 
 Run `python3 -m unittest tests.test_workspace tests.test_dashboard tests.test_dashboard_languages tests.test_portal_languages` and `python3 -m tests.browser_smoke` for the bilingual portfolio and keyboard navigation checks.
 
+### ODS v1.0 architecture and verification
+
+**Status:** implemented for the dashboard and portal (Phases 0–4, `oal-qbo.1`–`oal-qbo.10`). The Phase 4 cross-review audit (`oal-qbo.11`) is still pending. `DESIGN.md` is the source of truth; this section only says where each piece lives and how to verify it.
+
+- **Tokens:** `design/tokens.json` → `scripts/build_tokens.py` generates `apps/dashboard/web/src/styles/tokens.css` (semantic `--bg-*`, `--fg-*`, `--intent-*`, `--viz-*` tokens plus Tailwind `@theme`) and `apps/portal/tokens.css` (`--portal-*`). Both files are committed. `--check` fails on drift or on any Light/Dark WCAG contrast contract below its minimum.
+- **Dashboard:** screens are composed from the 28 primitives in `apps/dashboard/web/src/design-system/`. Fonts are self-hosted under `/fonts/`, and the server CSP is `'self'`.
+- **Portal:** `apps/portal/portal.css` starts with `@import "./tokens.css";` and takes every colour, font stack, radius and spacing step from `--portal-*` tokens (Editorial Copper cover, Warm Archival Stone paper, KO/EN serif headings, `keep-all`, 44px touch targets, Light/Dark parity). `apps.portal.build` writes `tokens.css` and `portal.css` to the output directory, byte-for-byte identical to their sources.
+- **Governance lint:** `scripts/check_design_tokens.py` (stdlib only) rejects raw Tailwind palette classes, raw hex colours, sub-12px type, external CDN URLs, governed modules over 400 lines, and a portal stylesheet without the token import. Generated token/font CSS and tests are excluded. Use `--root PATH` to lint another checkout.
+- **Browser audit:** `tests/browser_smoke.py` step 10 checks in real Chromium that the skip link lands on `<main id="main-content">`, that the New Study dialog (`role="dialog"`, `aria-modal="true"`) traps Tab and Shift+Tab and returns focus to its opener on Escape, that no visible text renders below 12px on `/` and `/discover`, and that targets meet 36px on desktop (compact `size="sm"` buttons only have to meet WCAG 2.5.8's 24px; that is an open deviation from DESIGN.md §1.5, see §6) and 44px under an emulated coarse pointer at 360px. It also checks that the whole walkthrough sends no browser request outside loopback.
+- **CI:** the extra CI steps are a HumanGate proposal in `docs/ODS_CI_PATCH_PROPOSAL.md`. `harness.yaml` and `.github/workflows/**` are protected.
+
+Verify:
+
+```sh
+python3 scripts/build_tokens.py --check
+python3 scripts/check_design_tokens.py
+python3 -m unittest tests/test_design_tokens_lint.py tests/test_tokens_build.py tests/test_interchange.py tests/test_discovery.py
+npm --prefix apps/dashboard/web test && npm --prefix apps/dashboard/web run typecheck
+python3 -m tests.browser_smoke
+```
+
 ### Interface references
 
 - MLflow groups runs by experiment and links each run to the evidence it logged. The workspace gives each attempt a study, status and direct link to the original receipt. [MLflow Tracking](https://mlflow.org/docs/latest/tracking/)
