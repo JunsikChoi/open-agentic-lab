@@ -120,21 +120,14 @@ def _audit_targets_and_type(page, label: str, *, coarse: bool) -> None:
     assert report["targets"], f"No interactive targets found at {label}"
     assert report["coarse"] is coarse, f"pointer:coarse={report['coarse']} at {label}, expected {coarse}"
     offenders = []
+    floor = 43.5 if coarse else 35.5  # DESIGN.md §1.5: 36px desktop, 44px coarse pointer
     for target in report["targets"]:
-        if coarse:
-            floor = 43.5  # --touch-coarse-min 44px on coarse pointers (DESIGN.md §1.5)
-        elif target["compact"]:
-            # DESIGN.md §4 compact `size="sm"` (32px) buttons: hold them to WCAG 2.2 SC 2.5.8 (24px).
-            floor = 23.5
-        else:
-            floor = 35.5  # --touch-desktop-min 36px for primary buttons, tabs and nav links
         # Both dimensions must clear the floor: a 10x44px sliver is not a usable target.
         if target["height"] < floor or target["width"] < floor:
             offenders.append(
                 f"{target['tag']}[{target['role']}] {target['width']}x{target['height']}px < {floor} {target['name']!r}"
             )
-    compact = sum(t["compact"] for t in report["targets"])
-    print(f"  a11y {label}: {len(report['targets'])} targets ({compact} compact sm), "
+    print(f"  a11y {label}: {len(report['targets'])} targets all >= {floor}px, "
           f"{report['checked']} text nodes all >= 12px")
     assert not offenders, f"Touch targets below the ODS floor at {label}: {offenders}"
 

@@ -11,6 +11,7 @@ export function ProvenanceTable({
   lang,
   selectedId,
   l3QualifiedIds,
+  isSynthetic = false,
   onSelect,
 }: {
   nodes: GraphNode[]
@@ -18,6 +19,7 @@ export function ProvenanceTable({
   lang: Lang
   selectedId: string | null
   l3QualifiedIds?: Set<string>
+  isSynthetic?: boolean
   onSelect: (id: string) => void
 }) {
   return (
@@ -38,6 +40,9 @@ export function ProvenanceTable({
             {nodes.map((node) => {
               const incoming = edges.filter((e) => e.to === node.id)
               const family = nodeFamily(node)
+              const demo = isDemoNode(node, isSynthetic)
+              const rawStandingTone = statusTone(node.standing)
+              const standingTone = demo && rawStandingTone === 'verified' ? 'demo' : rawStandingTone
               return (
                 <tr
                   key={node.id}
@@ -60,13 +65,13 @@ export function ProvenanceTable({
                       </svg>
                       <span className="sr-only">{FAMILY_LABEL[family][lang]}: </span>
                       <span>{node.label}</span>
-                      {isDemoNode(node) && <Badge tone="demo">SYNTHETIC DEMO</Badge>}
-                      {showsL3(node, l3QualifiedIds) && <Badge tone="verified">L3</Badge>}
+                      {demo && <Badge tone="demo">SYNTHETIC DEMO</Badge>}
+                      {showsL3(node, l3QualifiedIds, isSynthetic) && <Badge tone="verified">L3</Badge>}
                     </span>
                   </td>
                   <td className={`${TD} text-fg-secondary`}>{stageName(node.stage, lang)}</td>
                   <td className={TD}>
-                    <Badge tone={statusTone(node.standing)}>{node.standing}</Badge>
+                    <Badge tone={standingTone}>{node.standing}</Badge>
                   </td>
                   <td className={`${TD} text-fg-muted`}>
                     {incoming.length === 0 ? '—' : incoming.map((e) => edgeLabel(e.relation, lang)).join(', ')}

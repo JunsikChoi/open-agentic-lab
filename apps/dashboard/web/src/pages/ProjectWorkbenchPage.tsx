@@ -127,6 +127,7 @@ function ProjectWorkbenchView({ projectId }: { projectId: string | undefined }) 
             lang={lang}
             selectedId={selectedRecordId}
             l3QualifiedIds={view.l3QualifiedIds}
+            isSynthetic={wb.evidence.synthetic}
             onSelect={setSelectedRecordId}
           />
         </Panel>

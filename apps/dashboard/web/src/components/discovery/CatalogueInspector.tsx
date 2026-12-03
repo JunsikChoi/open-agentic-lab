@@ -39,14 +39,14 @@ export function CatalogueInspector({
     >
       <div className="space-y-5">
         {/* Actions live in the body (not Panel.action) so they can wrap at 360px. */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="outline" leftIcon={<Clock className="h-3.5 w-3.5 text-intent-attention-fg" />} onClick={() => onTriage('deferred')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" leftIcon={<Clock className="h-3.5 w-3.5 text-intent-attention-fg" />} onClick={() => onTriage('deferred')}>
             {t(lang, '보류', 'Defer')}
           </Button>
-          <Button size="sm" variant="outline" leftIcon={<XCircle className="h-3.5 w-3.5 text-intent-danger-fg" />} onClick={() => onTriage('declined')}>
+          <Button variant="outline" leftIcon={<XCircle className="h-3.5 w-3.5 text-intent-danger-fg" />} onClick={() => onTriage('declined')}>
             {t(lang, '기각', 'Decline')}
           </Button>
-          <Button size="sm" variant="primary" leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />} onClick={onAccept}>
+          <Button variant="primary" leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />} onClick={onAccept}>
             {t(lang, '검토 수락 & 연구 시작', 'Accept & Open Study')}
           </Button>
         </div>
@@ -107,7 +107,7 @@ export function CatalogueInspector({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {dataUrl && (
-              <LinkButton href={dataUrl} size="sm" variant="outline" rightIcon={<ExternalLink className="h-3 w-3" />}>
+              <LinkButton href={dataUrl} variant="outline" rightIcon={<ExternalLink className="h-3 w-3" />}>
                 {t(lang, '공식 데이터 저장소', 'Primary Dataset')}
               </LinkButton>
             )}

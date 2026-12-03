@@ -83,14 +83,17 @@ export function isHistorical(node: GraphNode): boolean {
   return node.standing === 'historical' || node.standing === 'historical_decision' || node.standing === 'historical_lineage'
 }
 
-export function isDemoNode(node: GraphNode): boolean {
-  return node.evidence_class === 'demo'
+export function isDemoNode(node: GraphNode, isSyntheticStudy = false): boolean {
+  return (
+    node.evidence_class === 'demo' ||
+    (isSyntheticStudy && (node.kind === 'export_approval' || node.standing === 'current_export_approval'))
+  )
 }
 
 /** Status/intent tone; demo always wins with hatch + dashed border so it cannot read as evidence. */
-export function nodeTone(node: GraphNode): NodeTone {
+export function nodeTone(node: GraphNode, isSyntheticStudy = false): NodeTone {
   if (isHistorical(node)) return { fill: 'var(--bg-surface-subtle)', stroke: 'var(--border-default)', dash: '3 3', muted: true }
-  if (isDemoNode(node)) return { fill: 'var(--intent-demo-bg)', stroke: 'var(--intent-demo-solid)', dash: '5 3', hatch: true }
+  if (isDemoNode(node, isSyntheticStudy)) return { fill: 'var(--intent-demo-bg)', stroke: 'var(--intent-demo-solid)', dash: '5 3', hatch: true }
   const family = nodeFamily(node)
   if (node.kind === 'reserved_evaluation') return node.status === 'succeeded' ? tone('holdout') : tone('danger')
   if (family === 'reproduction') {
@@ -106,8 +109,8 @@ export function nodeTone(node: GraphNode): NodeTone {
 }
 
 /** L3 is only ever shown for caller-qualified, non-synthetic nodes. */
-export function showsL3(node: GraphNode, l3QualifiedIds?: Set<string>): boolean {
-  return Boolean(l3QualifiedIds?.has(node.id)) && !isDemoNode(node)
+export function showsL3(node: GraphNode, l3QualifiedIds?: Set<string>, isSyntheticStudy = false): boolean {
+  return Boolean(l3QualifiedIds?.has(node.id)) && !isSyntheticStudy && !isDemoNode(node, isSyntheticStudy)
 }
 
 /* ---------------------------------------------------------------- filters */

@@ -5,6 +5,7 @@ import { domainName, stageName, statusName, t } from '../../i18n'
 import { Badge, Button, FOCUS_RING, HashChip, Stepper, Surface, statusTone } from '../../design-system'
 import type { StepperState, StepperStep } from '../../design-system'
 import { knownProviderCost } from './derive'
+import { honestTone } from './IndependentReproductionCard'
 
 export function StudyHeader({
   wb,
@@ -60,7 +61,7 @@ export function StudyHeader({
               >
                 {lang === 'ko' ? evidence.label_ko : evidence.label_en}
               </Badge>
-              <Badge tone={statusTone(project.status)}>{statusName(project.status, lang)}</Badge>
+              <Badge tone={honestTone(statusTone(project.status), evidence.synthetic)}>{statusName(project.status, lang)}</Badge>
               <span className="ods-mono-data text-fg-muted">rev {project.revision}</span>
             </div>
             <h1 title={project.title} className="mt-1.5 line-clamp-2 ods-title-lg text-fg-primary [overflow-wrap:anywhere]">{project.title}</h1>

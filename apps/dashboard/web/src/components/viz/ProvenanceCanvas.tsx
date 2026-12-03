@@ -39,6 +39,7 @@ export function ProvenanceCanvas({
   visibleEdges,
   highlight,
   l3QualifiedIds,
+  isSynthetic = false,
   onActiveChange,
   onHover,
   onHoverEnd,
@@ -56,6 +57,7 @@ export function ProvenanceCanvas({
   visibleEdges: Set<number>
   highlight: { nodes: Set<string>; edges: Set<number> } | null
   l3QualifiedIds?: Set<string>
+  isSynthetic?: boolean
   onActiveChange: (id: string, focus: boolean) => void
   onHover: (id: string) => void
   onHoverEnd: (id: string) => void
@@ -149,8 +151,9 @@ export function ProvenanceCanvas({
         const shown = visibleNodes.has(node.id)
         const dimmed = !shown || Boolean(highlight && !highlight.nodes.has(node.id))
         const selected = selectedId === node.id
-        const l3 = showsL3(node, l3QualifiedIds)
-        const tone = nodeTone(node)
+        const l3 = showsL3(node, l3QualifiedIds, isSynthetic)
+        const demo = isDemoNode(node, isSynthetic)
+        const tone = nodeTone(node, isSynthetic)
         const family = nodeFamily(node)
         const isActive = activeId === node.id
         return (
@@ -158,7 +161,7 @@ export function ProvenanceCanvas({
             key={node.id}
             data-node-shape={node.id}
             data-node-family={family}
-            data-demo={isDemoNode(node) ? 'true' : undefined}
+            data-demo={demo ? 'true' : undefined}
             data-active={isActive ? 'true' : undefined}
             transform={`translate(${pos.x}, ${pos.y})`}
             className="pointer-events-none transition-opacity duration-150"
@@ -180,7 +183,7 @@ export function ProvenanceCanvas({
               {truncate(node.label, l3 ? 18 : 22)}
             </text>
             <text x={12} y={45} className="ods-mono-data fill-fg-muted">
-              {isDemoNode(node) ? `DEMO · r${node.revision}` : `rev ${node.revision} · ${shortHash(node.sha256, 8)}`}
+              {demo ? `DEMO · r${node.revision}` : `rev ${node.revision} · ${shortHash(node.sha256, 8)}`}
             </text>
             {l3 && (
               <g transform={`translate(${NODE_W - 38}, 8)`} data-l3-badge="true">

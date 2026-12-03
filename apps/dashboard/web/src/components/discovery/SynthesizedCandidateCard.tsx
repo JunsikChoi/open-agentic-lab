@@ -76,14 +76,14 @@ export function SynthesizedCandidateCard({
             <span>· {formatDateTime(cand.created_at, lang)}</span>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="outline" leftIcon={<Clock className="h-3.5 w-3.5 text-intent-attention-fg" />} onClick={() => onTriage('deferred')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" leftIcon={<Clock className="h-3.5 w-3.5 text-intent-attention-fg" />} onClick={() => onTriage('deferred')}>
             {t(lang, '보류', 'Defer')}
           </Button>
-          <Button size="sm" variant="outline" leftIcon={<XCircle className="h-3.5 w-3.5 text-intent-danger-fg" />} onClick={() => onTriage('declined')}>
+          <Button variant="outline" leftIcon={<XCircle className="h-3.5 w-3.5 text-intent-danger-fg" />} onClick={() => onTriage('declined')}>
             {t(lang, '기각', 'Decline')}
           </Button>
-          <Button size="sm" variant="primary" leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />} onClick={onAccept}>
+          <Button variant="primary" leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />} onClick={onAccept}>
             {t(lang, '수락 → G1 프로젝트 개설', 'Accept → Open Project (G1)')}
           </Button>
         </div>

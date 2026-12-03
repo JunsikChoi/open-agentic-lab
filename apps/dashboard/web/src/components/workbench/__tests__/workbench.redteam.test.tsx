@@ -13,6 +13,7 @@ import { IndependentReproductionCard } from '../IndependentReproductionCard'
 import { JournalTab } from '../JournalTab'
 import { ReproductionModal } from '../ReproductionModal'
 import { ReservedBasinEvaluationCard } from '../ReservedBasinEvaluationCard'
+import { StudyHeader } from '../StudyHeader'
 import { analysisRun, hypothesisArtifact, labValue, literatureArtifact, makeWorkbench, RESERVED_SHA } from './fixtures'
 
 vi.mock('../../../context/LabContext', () => ({ useLab: vi.fn() }))
@@ -282,6 +283,18 @@ describe('red-team 5 · synthetic evidence is never styled as verified', () => {
     const drawer = screen.getByRole('dialog', { name: 'Immutable Record Inspector' })
     expect(drawer.querySelector('[data-tone="verified"]')).toBeNull()
     expect(drawer.querySelector('[data-tone="demo"]')).not.toBeNull()
+
+    const syntheticApproved: ProjectWorkbench = {
+      ...base,
+      project: { ...base.project, stage: 'ready', status: 'approved' },
+      evidence: { ...base.evidence, synthetic: true },
+    }
+    const header = render(
+      <MemoryRouter>
+        <StudyHeader wb={syntheticApproved} isL3={false} lang="en" onRevise={vi.fn()} onInspect={vi.fn()} />
+      </MemoryRouter>,
+    )
+    expect(header.container.querySelector('[data-tone="verified"]')).toBeNull()
   })
 })
 

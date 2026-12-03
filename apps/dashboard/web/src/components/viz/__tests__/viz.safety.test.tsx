@@ -165,4 +165,31 @@ describe('RunComparePanel selection + units', () => {
     rerender(<RunComparePanel records={overflowRecs} lang="en" onSelectRecord={vi.fn()} />)
     expect(screen.getByText(/% exceeds numeric range/)).toBeInTheDocument()
   })
+
+  it('never styles synthetic-study export_approval nodes as verified in ProvenanceGraph or ProvenanceTable', () => {
+    const expNode: GraphNode = {
+      id: 'exp-1',
+      kind: 'export_approval',
+      stage: 'ready',
+      revision: 7,
+      label: 'Export Approval',
+      status: 'approved',
+      standing: 'current_export_approval',
+      evidence_class: null,
+      actor: 'reviewer',
+      created_at: '2026-01-03T00:00:00Z',
+      sha256: 'e'.repeat(64),
+    }
+    const { container } = render(
+      <ProvenanceGraph nodes={[expNode]} edges={[]} lang="en" selectedId={null} isSynthetic onSelect={vi.fn()} />,
+    )
+    const shape = container.querySelector('[data-node-shape="exp-1"]')!
+    expect(shape).toHaveAttribute('data-demo', 'true')
+    expect(shape.querySelector('rect')?.getAttribute('style')).toContain('--intent-demo-bg')
+    expect(shape.querySelector('rect')?.getAttribute('style')).not.toContain('--intent-verified')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+    expect(container.querySelector('[data-tone="verified"]')).toBeNull()
+    expect(screen.getByText('SYNTHETIC DEMO')).toBeInTheDocument()
+  })
 })

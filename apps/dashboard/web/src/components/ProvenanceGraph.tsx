@@ -18,6 +18,7 @@ export function ProvenanceGraph({
   lang,
   selectedId,
   l3QualifiedIds,
+  isSynthetic = false,
   onSelect,
 }: {
   nodes: GraphNode[]
@@ -25,6 +26,7 @@ export function ProvenanceGraph({
   lang: Lang
   selectedId: string | null
   l3QualifiedIds?: Set<string>
+  isSynthetic?: boolean
   onSelect: (id: string) => void
 }) {
   const [mode, setMode] = useState<'graph' | 'table'>('graph')
@@ -127,6 +129,7 @@ export function ProvenanceGraph({
               visibleEdges={visible.edgeIdx}
               highlight={highlight}
               l3QualifiedIds={l3QualifiedIds}
+              isSynthetic={isSynthetic}
               onActiveChange={onActiveChange}
               onHover={setHoveredId}
               onHoverEnd={(id) => setHoveredId((prev) => (prev === id ? null : prev))}
@@ -141,6 +144,7 @@ export function ProvenanceGraph({
           lang={lang}
           selectedId={selectedId}
           l3QualifiedIds={l3QualifiedIds}
+          isSynthetic={isSynthetic}
           onSelect={onSelect}
         />
       )}
