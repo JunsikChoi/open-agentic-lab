@@ -1,4 +1,4 @@
-import { Check, Copy } from 'lucide-react'
+import { AlertTriangle, Check, Copy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, HTMLAttributes, ReactNode } from 'react'
 import { shortHash } from '../../i18n'
@@ -83,15 +83,8 @@ export function Panel({
 }
 
 export type BadgeTone =
-  | 'neutral'
-  | 'accent'
-  | 'verified'
-  | 'info'
-  | 'attention'
-  | 'danger'
-  | 'agent'
-  | 'demo'
-  | 'holdout'
+  | 'neutral' | 'accent' | 'verified' | 'info' | 'attention'
+  | 'danger' | 'agent' | 'demo' | 'holdout'
 
 const BADGE_TONE_CLASSES: Record<BadgeTone, string> = {
   neutral: 'bg-surface-subtle text-fg-secondary border-border-default',
@@ -134,62 +127,27 @@ export function Badge({
   )
 }
 
-const STATUS_TONE_MAP: Readonly<Record<string, BadgeTone>> = {
-  accepted: 'verified',
-  approved: 'verified',
-  succeeded: 'verified',
-  prepared: 'verified',
-  current_input: 'verified',
-  current_decision: 'verified',
-  current_export_approval: 'verified',
-  current_lineage: 'verified',
-  fresh: 'verified',
-  reproduced: 'verified',
-  supported: 'verified',
-  independent_evaluation: 'verified',
-  reproduction_report: 'verified',
-  L3: 'verified',
-  L3_reproduced: 'verified',
-  review_pending: 'attention',
-  changes_requested: 'attention',
-  reserved: 'attention',
-  awaiting_receipt: 'attention',
-  deferred: 'attention',
-  stale: 'attention',
-  qualified: 'attention',
-  partially_reproduced: 'attention',
-  insufficient: 'attention',
-  failed: 'danger',
-  rejected: 'danger',
-  declined: 'danger',
-  invalid: 'danger',
-  unavailable: 'danger',
-  stale_discarded: 'danger',
-  contradictory: 'danger',
-  contradicted: 'danger',
-  model_suggestion: 'agent',
-  demo: 'demo',
-  synthetic_demo: 'demo',
-  holdout: 'holdout',
-  locked: 'holdout',
-  draft: 'info',
-  development_estimate: 'info',
-}
+const STATUS_TONE_GROUPS: ReadonlyArray<readonly [BadgeTone, readonly string[]]> = [
+  ['verified', ['accepted', 'approved', 'succeeded', 'prepared', 'current_input', 'current_decision', 'current_export_approval', 'current_lineage', 'fresh', 'reproduced', 'supported', 'independent_evaluation', 'reproduction_report', 'L3', 'L3_reproduced']],
+  ['attention', ['review_pending', 'changes_requested', 'reserved', 'awaiting_receipt', 'deferred', 'stale', 'qualified', 'partially_reproduced', 'insufficient']],
+  ['danger', ['failed', 'rejected', 'declined', 'invalid', 'unavailable', 'stale_discarded', 'contradictory', 'contradicted']],
+  ['agent', ['model_suggestion']],
+  ['demo', ['demo', 'synthetic_demo']],
+  ['holdout', ['holdout', 'locked']],
+  ['info', ['draft', 'development_estimate']],
+]
+
+const STATUS_TONE_MAP = new Map<string, BadgeTone>(
+  STATUS_TONE_GROUPS.flatMap(([tone, statuses]) => statuses.map((s) => [s, tone] as const)),
+)
 
 export function statusTone(status: string | null | undefined): BadgeTone {
   if (!status) return 'neutral'
-  return STATUS_TONE_MAP[status] ?? 'neutral'
+  return STATUS_TONE_MAP.get(status) ?? 'neutral'
 }
 
 export type StatusDotTone =
-  | 'neutral'
-  | 'accent'
-  | 'verified'
-  | 'info'
-  | 'attention'
-  | 'danger'
-  | 'agent'
-  | 'demo'
+  | 'neutral' | 'accent' | 'verified' | 'info' | 'attention' | 'danger' | 'agent' | 'demo'
 
 const DOT_TONE_CLASSES: Record<StatusDotTone, string> = {
   neutral: 'bg-fg-muted',
@@ -228,11 +186,7 @@ export function StatusDot({
   }
 
   return (
-    <span
-      data-tone={tone}
-      className={`inline-flex items-center gap-1.5 ${className}`}
-      {...rest}
-    >
+    <span data-tone={tone} className={`inline-flex items-center gap-1.5 ${className}`} {...rest}>
       <span
         aria-hidden="true"
         className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${DOT_TONE_CLASSES[tone]}`}
@@ -242,32 +196,60 @@ export function StatusDot({
   )
 }
 
+type CopyState = 'idle' | 'copied' | 'failed'
+
 function useCopyFeedback(value: string) {
-  const [copied, setCopied] = useState(false)
+  const [copyState, setCopyState] = useState<CopyState>('idle')
   const timerRef = useRef<number | null>(null)
+  const mountedRef = useRef(true)
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      mountedRef.current = false
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
     }
   }, [])
 
+  const setTransientState = (next: Exclude<CopyState, 'idle'>) => {
+    if (!mountedRef.current) return
+    setCopyState(next)
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current) return
+      setCopyState('idle')
+      timerRef.current = null
+    }, 1500)
+  }
+
   const copy = async () => {
-    if (!navigator.clipboard?.writeText) return
+    const writeText = navigator.clipboard?.writeText
+    if (typeof writeText !== 'function') {
+      setTransientState('failed')
+      return
+    }
     try {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-      timerRef.current = window.setTimeout(() => {
-        setCopied(false)
-        timerRef.current = null
-      }, 1500)
+      await writeText.call(navigator.clipboard, value)
+      setTransientState('copied')
     } catch {
-      // Clipboard writes may be rejected by browser permissions.
+      setTransientState('failed')
     }
   }
 
-  return { copied, copy }
+  return { copyState, copy }
+}
+
+function CopyStatusIcon({ state }: { state: CopyState }) {
+  if (state === 'copied') {
+    return <Check className="h-3.5 w-3.5 shrink-0 text-intent-verified-solid" aria-hidden="true" />
+  }
+  if (state === 'failed') {
+    return <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-intent-danger-solid" aria-hidden="true" />
+  }
+  return <Copy className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
 }
 
 export interface HashChipProps {
@@ -276,6 +258,7 @@ export interface HashChipProps {
   length?: number
   copyLabel?: string
   copiedLabel?: string
+  copyFailedLabel?: string
   className?: string
 }
 
@@ -285,37 +268,46 @@ export function HashChip({
   length = 12,
   copyLabel = 'Copy hash',
   copiedLabel = 'Copied',
+  copyFailedLabel = 'Copy failed',
   className = '',
 }: HashChipProps) {
-  const { copied, copy } = useCopyFeedback(hash)
+  const { copyState, copy } = useCopyFeedback(hash)
   const short = shortHash(hash, length)
-  const accessibleLabel = copied
-    ? `${copiedLabel}${label ? `: ${label}` : ''}`
-    : `${copyLabel}${label ? ` ${label}` : ''}: ${short}`
+  const suffix = label ? `: ${label}` : ''
+  const accessibleLabel =
+    copyState === 'copied'
+      ? `${copiedLabel}${suffix}`
+      : copyState === 'failed'
+        ? `${copyFailedLabel}${suffix}`
+        : `${copyLabel}${label ? ` ${label}` : ''}: ${short}`
+  const liveMessage =
+    copyState === 'copied'
+      ? `${copiedLabel} ${short}`
+      : copyState === 'failed'
+        ? `${copyFailedLabel}${suffix}`
+        : ''
+  const stateClasses =
+    copyState === 'failed'
+      ? 'border-intent-danger-border bg-intent-danger-bg text-intent-danger-fg'
+      : 'border-border-default bg-surface-2 text-fg-secondary hover:border-border-strong hover:bg-surface-subtle hover:text-fg-primary'
 
   return (
     <span className="inline-flex items-center">
       <button
         type="button"
-        onClick={() => {
-          void copy()
-        }}
+        onClick={() => void copy()}
         title={hash}
         aria-label={accessibleLabel}
-        className={`inline-flex min-h-[var(--btn-height-md)] items-center gap-1.5 rounded-md border border-border-default bg-surface-2 px-2.5 py-1 text-fg-secondary transition hover:border-border-strong hover:bg-surface-subtle hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${className}`}
+        data-copy-state={copyState}
+        className={`inline-flex min-h-[var(--btn-height-md)] items-center gap-1.5 rounded-md border px-2.5 py-1 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${stateClasses} ${className}`}
       >
-        {label && (
-          <span className="ods-caption uppercase tracking-wider text-fg-muted">{label}</span>
-        )}
+        {label && <span className="ods-caption uppercase tracking-wider text-fg-muted">{label}</span>}
         <span className="ods-mono-data text-fg-primary">{short}</span>
-        {copied ? (
-          <Check className="h-3.5 w-3.5 shrink-0 text-intent-verified-solid" aria-hidden="true" />
-        ) : (
-          <Copy className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-        )}
+        {copyState === 'failed' && <span className="ods-caption text-intent-danger-fg">{copyFailedLabel}</span>}
+        <CopyStatusIcon state={copyState} />
       </button>
       <span role="status" aria-live="polite" className="sr-only">
-        {copied ? `${copiedLabel} ${short}` : ''}
+        {liveMessage}
       </span>
     </span>
   )
@@ -327,6 +319,7 @@ export interface CodeBlockProps {
   maxHeight?: string | number
   copyLabel?: string
   copiedLabel?: string
+  copyFailedLabel?: string
   className?: string
 }
 
@@ -336,13 +329,22 @@ export function CodeBlock({
   maxHeight,
   copyLabel = 'Copy',
   copiedLabel = 'Copied',
+  copyFailedLabel = 'Copy failed',
   className = '',
 }: CodeBlockProps) {
-  const { copied, copy } = useCopyFeedback(code)
+  const { copyState, copy } = useCopyFeedback(code)
   const preStyle: CSSProperties | undefined =
     maxHeight !== undefined
       ? { maxHeight: typeof maxHeight === 'number' ? `${maxHeight}px` : maxHeight }
       : undefined
+  const buttonText =
+    copyState === 'copied' ? copiedLabel : copyState === 'failed' ? copyFailedLabel : copyLabel
+  const liveMessage =
+    copyState === 'copied' ? copiedLabel : copyState === 'failed' ? copyFailedLabel : ''
+  const buttonStateClasses =
+    copyState === 'failed'
+      ? 'border-intent-danger-border bg-intent-danger-bg text-intent-danger-fg'
+      : 'border-border-default bg-surface-1 text-fg-secondary hover:border-border-strong hover:text-fg-primary'
 
   return (
     <div
@@ -354,27 +356,19 @@ export function CodeBlock({
         </div>
         <button
           type="button"
-          onClick={() => {
-            void copy()
-          }}
-          aria-label={copied ? copiedLabel : copyLabel}
-          className="inline-flex min-h-[var(--btn-height-sm)] shrink-0 items-center gap-1.5 rounded-md border border-border-default bg-surface-1 px-2.5 py-1 ods-caption text-fg-secondary transition hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
+          onClick={() => void copy()}
+          aria-label={buttonText}
+          data-copy-state={copyState}
+          className={`inline-flex min-h-[var(--btn-height-sm)] shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 ods-caption transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${buttonStateClasses}`}
         >
-          {copied ? (
-            <Check className="h-3.5 w-3.5 shrink-0 text-intent-verified-solid" aria-hidden="true" />
-          ) : (
-            <Copy className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-          )}
-          <span>{copied ? copiedLabel : copyLabel}</span>
+          <CopyStatusIcon state={copyState} />
+          <span>{buttonText}</span>
         </button>
       </div>
       <span role="status" aria-live="polite" className="sr-only">
-        {copied ? copiedLabel : ''}
+        {liveMessage}
       </span>
-      <pre
-        style={preStyle}
-        className="ods-mono-data m-0 overflow-auto p-4 text-fg-primary whitespace-pre"
-      >
+      <pre style={preStyle} className="ods-mono-data m-0 overflow-auto p-4 text-fg-primary whitespace-pre">
         <code>{code}</code>
       </pre>
     </div>

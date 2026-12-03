@@ -112,6 +112,31 @@ describe('Tabs', () => {
     await user.click(screen.getByRole('tab', { name: 'Locked' }))
     expect(onChange).toHaveBeenCalledTimes(1)
   })
+
+  it('never marks a disabled tab aria-selected="true" even when value matches or all tabs are disabled', () => {
+    const { rerender } = render(
+      <Tabs items={items} value="disabled-tab" onChange={vi.fn()} ariaLabel="Controlled disabled" />,
+    )
+
+    const locked = screen.getByRole('tab', { name: 'Locked' })
+    const overview = screen.getByRole('tab', { name: /Overview/ })
+    expect(locked).toBeDisabled()
+    expect(locked).toHaveAttribute('aria-selected', 'false')
+    expect(locked).toHaveAttribute('tabindex', '-1')
+    expect(overview).toHaveAttribute('tabindex', '0')
+
+    const allDisabled: TabItem[] = [
+      { id: 'a', label: 'A', disabled: true },
+      { id: 'b', label: 'B', disabled: true },
+    ]
+    rerender(<Tabs items={allDisabled} value="a" onChange={vi.fn()} ariaLabel="All disabled" />)
+
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab).toBeDisabled()
+      expect(tab).toHaveAttribute('aria-selected', 'false')
+      expect(tab).toHaveAttribute('tabindex', '-1')
+    }
+  })
 })
 
 describe('Stepper', () => {

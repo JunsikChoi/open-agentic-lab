@@ -1,6 +1,15 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
+
+const INTERACTIVE_DESCENDANT_SELECTOR =
+  'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [contenteditable="true"]'
+
+function isInteractiveDescendant(target: EventTarget | null, rowElement: EventTarget): boolean {
+  if (!(target instanceof Element) || target === rowElement) return false
+  const interactive = target.closest(INTERACTIVE_DESCENDANT_SELECTOR)
+  return interactive !== null && interactive !== rowElement
+}
 
 export type SortDirection = 'asc' | 'desc'
 
@@ -196,26 +205,46 @@ export function DataTable<T>({
           </tr>
         </thead>
         <tbody className="divide-y divide-border-subtle">
-          {sortedRows.map((row, rowIndex) => (
-            <tr
-              key={rowKey(row, rowIndex)}
-              onClick={onRowClick ? () => onRowClick(row) : undefined}
-              className={`bg-surface-1 transition-colors hover:bg-surface-2 ${
-                onRowClick ? 'cursor-pointer' : ''
-              }`}
-            >
-              {columns.map((column) => (
-                <td
-                  key={column.key}
-                  className={`px-4 py-3 align-middle text-fg-primary ${
-                    column.mono ? 'ods-mono-data' : 'ods-body-sm'
-                  } ${column.align === 'right' ? 'text-right' : 'text-left'} ${column.className ?? ''}`}
-                >
-                  {column.render(row, rowIndex)}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {sortedRows.map((row, rowIndex) => {
+            const handleRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>) => {
+              if (!onRowClick) return
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              if (isInteractiveDescendant(event.target, event.currentTarget)) return
+              if (event.key === ' ') event.preventDefault()
+              onRowClick(row)
+            }
+            return (
+              <tr
+                key={rowKey(row, rowIndex)}
+                tabIndex={onRowClick ? 0 : undefined}
+                onClick={
+                  onRowClick
+                    ? (event) => {
+                        if (isInteractiveDescendant(event.target, event.currentTarget)) return
+                        onRowClick(row)
+                      }
+                    : undefined
+                }
+                onKeyDown={onRowClick ? handleRowKeyDown : undefined}
+                className={`bg-surface-1 transition-colors hover:bg-surface-2 ${
+                  onRowClick
+                    ? 'cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus'
+                    : ''
+                }`}
+              >
+                {columns.map((column) => (
+                  <td
+                    key={column.key}
+                    className={`px-4 py-3 align-middle text-fg-primary ${
+                      column.mono ? 'ods-mono-data' : 'ods-body-sm'
+                    } ${column.align === 'right' ? 'text-right' : 'text-left'} ${column.className ?? ''}`}
+                  >
+                    {column.render(row, rowIndex)}
+                  </td>
+                ))}
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </div>

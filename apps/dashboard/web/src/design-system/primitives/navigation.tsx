@@ -79,7 +79,7 @@ export function Tabs({
       className={`${listClasses} ${className}`}
     >
       {items.map((item, index) => {
-        const isSelected = item.id === value
+        const isSelected = !item.disabled && item.id === value
         const isFocusable = index === focusableIndex
 
         const stateClasses = item.disabled
