@@ -180,8 +180,14 @@ describe('RunComparePanel selection + units', () => {
       created_at: '2026-01-03T00:00:00Z',
       sha256: 'e'.repeat(64),
     }
+    const expiredExpNode: GraphNode = {
+      ...expNode,
+      id: 'exp-2',
+      revision: 6,
+      standing: 'expired_export_approval',
+    }
     const { container } = render(
-      <ProvenanceGraph nodes={[expNode]} edges={[]} lang="en" selectedId={null} isSynthetic onSelect={vi.fn()} />,
+      <ProvenanceGraph nodes={[expNode, expiredExpNode]} edges={[]} lang="en" selectedId={null} isSynthetic onSelect={vi.fn()} />,
     )
     const shape = container.querySelector('[data-node-shape="exp-1"]')!
     expect(shape).toHaveAttribute('data-demo', 'true')
@@ -190,6 +196,8 @@ describe('RunComparePanel selection + units', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Table' }))
     expect(container.querySelector('[data-tone="verified"]')).toBeNull()
-    expect(screen.getByText('SYNTHETIC DEMO')).toBeInTheDocument()
+    expect(screen.getByText('current_export_approval').closest('[data-tone]')).toHaveAttribute('data-tone', 'demo')
+    expect(screen.getByText('expired_export_approval').closest('[data-tone]')).toHaveAttribute('data-tone', 'demo')
+    expect(screen.getAllByText('SYNTHETIC DEMO').length).toBe(2)
   })
 })

@@ -42,7 +42,10 @@ export function ProvenanceTable({
               const family = nodeFamily(node)
               const demo = isDemoNode(node, isSynthetic)
               const rawStandingTone = statusTone(node.standing)
-              const standingTone = demo && rawStandingTone === 'verified' ? 'demo' : rawStandingTone
+              const standingTone =
+                demo && (rawStandingTone === 'verified' || node.standing === 'expired_export_approval')
+                  ? 'demo'
+                  : rawStandingTone
               return (
                 <tr
                   key={node.id}
