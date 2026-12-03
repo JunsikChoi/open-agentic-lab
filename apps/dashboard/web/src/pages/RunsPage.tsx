@@ -131,7 +131,7 @@ export function RunsPage() {
         </p>
       </header>
 
-      {workspace && error && <WorkspaceLoadState lang={lang} loading={retrying} error={error} onRetry={retry} />}
+      {workspace && (error || retrying) && <WorkspaceLoadState lang={lang} loading={retrying} error={error} onRetry={retry} />}
 
       <Panel
         title={t(lang, `실행 이력 (${filtered.length})`, `Recorded Runs (${filtered.length})`)}

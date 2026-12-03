@@ -235,7 +235,7 @@ export function InputsPage() {
         </p>
       </header>
 
-      {(!workspace || error) && (
+      {(!workspace || error || retrying) && (
         <WorkspaceLoadState lang={lang} loading={retrying || (!workspace && loading)} error={error} onRetry={retry} />
       )}
 
