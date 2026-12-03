@@ -118,12 +118,12 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     <button
       ref={ref}
       type={type}
-      disabled={disabled || loading}
-      aria-busy={loading ? true : undefined}
+      {...rest}
+      disabled={Boolean(disabled || loading)}
+      aria-busy={loading ? true : rest['aria-busy']}
       data-variant={variant}
       data-size={size}
       className={buttonClassName(variant, size, className)}
-      {...rest}
     >
       <ButtonContent loading={loading} leftIcon={leftIcon} rightIcon={rightIcon}>
         {children}

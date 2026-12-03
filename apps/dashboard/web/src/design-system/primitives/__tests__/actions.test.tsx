@@ -73,6 +73,22 @@ describe('Button', () => {
     expect(onClick).not.toHaveBeenCalled()
   })
 
+  it('loading always wins over explicit aria-busy and disabled props', () => {
+    render(
+      <>
+        <Button loading aria-busy={false} disabled={false}>
+          Busy
+        </Button>
+        <Button aria-busy>Idle</Button>
+      </>,
+    )
+    const busy = screen.getByRole('button', { name: 'Busy' })
+    expect(busy).toHaveAttribute('aria-busy', 'true')
+    expect(busy).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Idle' })).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByRole('button', { name: 'Idle' })).toBeEnabled()
+  })
+
   it('renders decorative left and right icons hidden from assistive tech', () => {
     render(
       <Button leftIcon={<svg data-testid="l" />} rightIcon={<svg data-testid="r" />}>

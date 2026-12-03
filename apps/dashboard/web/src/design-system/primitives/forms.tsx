@@ -1,4 +1,4 @@
-import { createContext, forwardRef, useContext, useId, useRef, useState } from 'react'
+import { createContext, forwardRef, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { InputHTMLAttributes, KeyboardEvent, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
 import { ChevronDown } from 'lucide-react'
 
@@ -11,17 +11,13 @@ function cx(...parts: Array<string | false | null | undefined>): string {
 
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus focus-visible:ring-offset-2 focus-visible:ring-offset-canvas'
 
-const FIELD_BOX =
-  'w-full rounded-[var(--input-radius)] border bg-surface-1 text-fg-primary ods-body-md ' +
-  'transition-colors duration-[var(--ods-duration-fast)] ease-[var(--ods-easing-standard)]'
+const FIELD_BOX = 'w-full rounded-[var(--input-radius)] border bg-surface-1 text-fg-primary ods-body-md transition-colors duration-[var(--ods-duration-fast)] ease-[var(--ods-easing-standard)]'
 
 const FIELD_STATE_OK = 'border-border-default hover:border-border-strong'
 const FIELD_STATE_INVALID = '[border-color:var(--intent-danger-solid)]'
-const FIELD_FOCUS_WITHIN =
-  'focus-within:outline-none focus-within:ring-2 focus-within:ring-border-focus focus-within:ring-offset-1 focus-within:ring-offset-canvas'
+const FIELD_FOCUS_WITHIN = 'focus-within:outline-none focus-within:ring-2 focus-within:ring-border-focus focus-within:ring-offset-1 focus-within:ring-offset-canvas'
 const FIELD_DISABLED = 'has-[:disabled]:bg-surface-subtle has-[:disabled]:text-fg-disabled has-[:disabled]:cursor-not-allowed'
-const CONTROL_RESET =
-  'min-w-0 flex-1 bg-transparent text-inherit outline-none placeholder:text-fg-muted disabled:cursor-not-allowed'
+const CONTROL_RESET = 'min-w-0 flex-1 bg-transparent text-inherit outline-none placeholder:text-fg-muted disabled:cursor-not-allowed'
 
 function fieldBox(invalid: boolean, extra?: string): string {
   return cx(FIELD_BOX, invalid ? FIELD_STATE_INVALID : FIELD_STATE_OK, FIELD_FOCUS_WITHIN, FIELD_DISABLED, extra)
@@ -33,6 +29,8 @@ export interface FormFieldContextValue {
   errorId?: string
   invalid: boolean
   required: boolean
+  /** A child with an explicit `id` registers it so the label's htmlFor follows the real control. */
+  registerControlId?: (id: string | undefined) => void
 }
 
 const FormFieldContext = createContext<FormFieldContextValue | null>(null)
@@ -52,6 +50,12 @@ interface FieldAriaInput {
 /** Merge FormField context with a control's own props. Explicit props win; describedby ids are merged. */
 export function useFieldControlProps(props: FieldAriaInput) {
   const field = useFormField()
+  const register = field?.registerControlId
+  useEffect(() => {
+    if (!register || props.id === undefined) return
+    register(props.id)
+    return () => register(undefined)
+  }, [register, props.id])
   const invalid = props.invalid ?? field?.invalid ?? false
   const describedBy = [field?.hintId, field?.errorId, props['aria-describedby']].filter(Boolean).join(' ')
   const attrs = {
@@ -74,11 +78,13 @@ export interface FormFieldProps {
 }
 
 export function FormField({ label, htmlFor, required = false, hint, error, className, children }: FormFieldProps) {
-  const autoId = useId()
-  const controlId = htmlFor ?? `field-${autoId}`
-  const hintId = hint ? `${controlId}-hint` : undefined
-  const errorId = error ? `${controlId}-error` : undefined
-  const value: FormFieldContextValue = { controlId, hintId, errorId, invalid: Boolean(error), required }
+  const baseId = `field-${useId()}`
+  const [childId, setChildId] = useState<string>()
+  const controlId = htmlFor ?? childId ?? baseId
+  const hintId = hint ? `${baseId}-hint` : undefined
+  const errorId = error ? `${baseId}-error` : undefined
+  const invalid = Boolean(error)
+  const value: FormFieldContextValue = { controlId, hintId, errorId, invalid, required, registerControlId: setChildId }
   return (
     <FormFieldContext.Provider value={value}>
       <div className={cx('flex flex-col gap-1.5', className)}>
@@ -131,6 +137,8 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   )
 })
 
+const TEXTAREA = 'block px-3 py-2 placeholder:text-fg-muted disabled:bg-surface-subtle disabled:text-fg-disabled disabled:cursor-not-allowed'
+
 export interface TextAreaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   invalid?: boolean
   mono?: boolean
@@ -148,14 +156,7 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
       {...rest}
       {...aria.attrs}
       data-invalid={aria.invalid ? 'true' : undefined}
-      className={cx(
-        FIELD_BOX,
-        aria.invalid ? FIELD_STATE_INVALID : FIELD_STATE_OK,
-        FOCUS_RING,
-        'block px-3 py-2 placeholder:text-fg-muted disabled:bg-surface-subtle disabled:text-fg-disabled disabled:cursor-not-allowed',
-        mono && 'ods-mono-data',
-        className,
-      )}
+      className={cx(FIELD_BOX, aria.invalid ? FIELD_STATE_INVALID : FIELD_STATE_OK, FOCUS_RING, TEXTAREA, mono && 'ods-mono-data', className)}
     />
   )
 })
@@ -211,11 +212,12 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
   { label, description, className, id, disabled, ...rest },
   ref,
 ) {
-  const autoId = useId()
-  const inputId = id ?? `checkbox-${autoId}`
-  const descId = description ? `${inputId}-desc` : undefined
-  const labelId = `${inputId}-label`
-  const describedBy = [descId, rest['aria-describedby']].filter(Boolean).join(' ') || undefined
+  const autoId = `checkbox-${useId()}`
+  const descId = description ? `${autoId}-desc` : undefined
+  const labelId = `${autoId}-label`
+  const ownDescribedBy = [descId, rest['aria-describedby']].filter(Boolean).join(' ') || undefined
+  const { attrs } = useFieldControlProps({ ...rest, id, 'aria-describedby': ownDescribedBy })
+  const inputId = attrs.id ?? autoId
   return (
     <label
       htmlFor={inputId}
@@ -225,10 +227,10 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
         ref={ref}
         type="checkbox"
         {...rest}
+        {...attrs}
         id={inputId}
         disabled={disabled}
         aria-labelledby={rest['aria-labelledby'] ?? labelId}
-        aria-describedby={describedBy}
         className={cx('mt-0.5 h-4 w-4 shrink-0 rounded-[var(--ods-radius-xs)] accent-[var(--intent-accent-solid)]', FOCUS_RING)}
       />
       <span className="flex flex-col gap-0.5">
@@ -238,6 +240,9 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
     </label>
   )
 })
+
+const SWITCH_THUMB =
+  'inline-block h-5 w-5 rounded-[var(--ods-radius-full)] bg-surface-1 shadow-[var(--shadow-card)] transition-transform duration-[var(--ods-duration-base)] ease-[var(--ods-easing-standard)]'
 
 export interface SwitchProps {
   label: ReactNode
@@ -252,9 +257,10 @@ export interface SwitchProps {
 
 export function Switch(props: SwitchProps) {
   const { label, description, checked, defaultChecked = false, onCheckedChange, disabled = false, id, className } = props
-  const autoId = useId()
-  const switchId = id ?? `switch-${autoId}`
-  const descId = description ? `${switchId}-desc` : undefined
+  const autoId = `switch-${useId()}`
+  const descId = description ? `${autoId}-desc` : undefined
+  const { attrs } = useFieldControlProps({ id, 'aria-describedby': descId })
+  const switchId = attrs.id ?? autoId
   const [internal, setInternal] = useState(defaultChecked)
   const isOn = checked ?? internal
 
@@ -279,7 +285,8 @@ export function Switch(props: SwitchProps) {
         type="button"
         role="switch"
         aria-checked={isOn}
-        aria-describedby={descId}
+        aria-describedby={attrs['aria-describedby']}
+        aria-invalid={attrs['aria-invalid']}
         disabled={disabled}
         onClick={toggle}
         className={cx(
@@ -291,18 +298,14 @@ export function Switch(props: SwitchProps) {
           FOCUS_RING,
         )}
       >
-        <span
-          aria-hidden="true"
-          className={cx(
-            'inline-block h-5 w-5 rounded-[var(--ods-radius-full)] bg-surface-1 shadow-[var(--shadow-card)]',
-            'transition-transform duration-[var(--ods-duration-base)] ease-[var(--ods-easing-standard)]',
-            isOn ? 'translate-x-5' : 'translate-x-0.5',
-          )}
-        />
+        <span aria-hidden="true" className={cx(SWITCH_THUMB, isOn ? 'translate-x-5' : 'translate-x-0.5')} />
       </button>
     </div>
   )
 }
+
+const SEGMENT_TRACK =
+  'inline-flex items-stretch gap-1 rounded-[var(--ods-radius-md)] bg-surface-subtle p-1 [@media(pointer:coarse)]:min-h-[var(--touch-coarse-min)]'
 
 export interface SegmentedOption<T extends string> {
   value: T
@@ -355,21 +358,15 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
     <div
       role="radiogroup"
       {...labelling}
-      className={cx(
-        'inline-flex items-stretch gap-1 rounded-[var(--ods-radius-md)] bg-surface-subtle p-1',
-        size === 'sm' ? 'min-h-[var(--btn-height-sm)]' : 'min-h-[var(--btn-height-md)]',
-        '[@media(pointer:coarse)]:min-h-[var(--touch-coarse-min)]',
-        className,
-      )}
+      className={cx(SEGMENT_TRACK, size === 'sm' ? 'min-h-[var(--btn-height-sm)]' : 'min-h-[var(--btn-height-md)]', className)}
     >
       {options.map((option, index) => {
-        const active = index === selectedIndex
+        // A disabled option matching `value` still reports checked; it is only skipped by keyboard navigation.
+        const active = option.value === value
         return (
           <button
             key={option.value}
-            ref={(node) => {
-              refs.current[index] = node
-            }}
+            ref={(node) => { refs.current[index] = node }}
             type="button"
             role="radio"
             aria-checked={active}

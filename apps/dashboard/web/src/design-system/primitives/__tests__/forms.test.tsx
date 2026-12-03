@@ -61,6 +61,62 @@ describe('FormField', () => {
   })
 })
 
+describe('FormField regressions', () => {
+  it('syncs label htmlFor to an explicit child id so clicking the label focuses it, and resets on unmount', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <FormField label="Station" hint="WMO code">
+        <TextInput id="station-input" />
+      </FormField>,
+    )
+    const label = screen.getByText('Station').closest('label') as HTMLLabelElement
+    const input = screen.getByRole('textbox', { name: 'Station' })
+    expect(label).toHaveAttribute('for', 'station-input')
+    expect(input).toHaveAccessibleDescription('WMO code')
+    await user.click(label)
+    expect(input).toHaveFocus()
+    rerender(<FormField label="Station">{null}</FormField>)
+    expect(label.getAttribute('for')).not.toBe('station-input')
+  })
+
+  it('syncs label htmlFor for explicit ids on TextArea, Select, Checkbox and Switch', () => {
+    render(
+      <>
+        <FormField label="A"><TextArea id="ta" /></FormField>
+        <FormField label="B"><Select id="sel" options={[{ value: 'x', label: 'X' }]} /></FormField>
+        <FormField label="C"><Checkbox id="cb" label="Agree" /></FormField>
+        <FormField label="D"><Switch id="sw" label="Live" /></FormField>
+      </>,
+    )
+    for (const [text, id] of [['A', 'ta'], ['B', 'sel'], ['C', 'cb'], ['D', 'sw']]) {
+      expect(screen.getByText(text).closest('label')).toHaveAttribute('for', id)
+    }
+  })
+
+  it('wires required, hint, error and description into a Checkbox', () => {
+    render(
+      <FormField label="Consent" hint="Needed for export" error="Please confirm" required>
+        <Checkbox label="I confirm" description="Licence checked" />
+      </FormField>,
+    )
+    const box = screen.getByRole('checkbox', { name: 'I confirm' })
+    expect(box).toBeRequired()
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    expect(box).toHaveAccessibleDescription('Needed for export Please confirm Licence checked')
+  })
+
+  it('wires hint and error into a Switch', () => {
+    render(
+      <FormField label="Sync" hint="Local only" error="Sync failed">
+        <Switch label="Enable sync" description="Every hour" />
+      </FormField>,
+    )
+    const toggle = screen.getByRole('switch')
+    expect(toggle).toHaveAttribute('aria-invalid', 'true')
+    expect(toggle).toHaveAccessibleDescription('Local only Sync failed Every hour')
+  })
+})
+
 describe('TextInput / TextArea / Select', () => {
   it('TextInput forwards attributes, sizes and slots, and shows invalid with a danger token', async () => {
     const onChange = vi.fn()
@@ -214,9 +270,19 @@ describe('SegmentedControl', () => {
     expect(screen.getByRole('radio', { name: 'Table' })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('keeps the group reachable when value matches no enabled option', () => {
+  it('reports a disabled option matching value as checked while keeping the tab stop on an enabled option', async () => {
+    const user = userEvent.setup()
     render(<Harness initial={'graph' as View} />)
-    expect(screen.getByRole('radio', { name: 'List' })).toHaveAttribute('tabindex', '0')
-    expect(screen.getAllByRole('radio').filter((r) => r.getAttribute('aria-checked') === 'true')).toHaveLength(0)
+    const graph = screen.getByRole('radio', { name: 'Graph' })
+    expect(graph).toBeDisabled()
+    expect(graph).toHaveAttribute('aria-checked', 'true')
+    expect(graph).toHaveAttribute('tabindex', '-1')
+    expect(screen.getAllByRole('radio').filter((r) => r.getAttribute('aria-checked') === 'true')).toEqual([graph])
+    const list = screen.getByRole('radio', { name: 'List' })
+    expect(list).toHaveAttribute('tabindex', '0')
+    list.focus()
+    await user.keyboard('{ArrowRight}{ArrowRight}')
+    expect(screen.getByRole('radio', { name: 'Table' })).toHaveFocus()
+    expect(screen.getByRole('radio', { name: 'Table' })).toHaveAttribute('aria-checked', 'true')
   })
 })
