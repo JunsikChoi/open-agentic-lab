@@ -6,24 +6,15 @@ import { Loader2, Lock, X } from 'lucide-react'
 const FOCUSABLE =
   'a[href], area[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [tabindex]'
 
-interface TrapEntry {
-  container: HTMLElement
-  restoreTo: HTMLElement | null
-}
-
+interface TrapEntry { container: HTMLElement; restoreTo: HTMLElement | null }
 // Open traps in activation order; only the last one handles Tab, Escape and stray focus.
 const trapStack: TrapEntry[] = []
 let scrollLocks = 0
 let overflowBeforeLock = ''
-
 function lockScroll() {
-  if (scrollLocks === 0) {
-    overflowBeforeLock = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-  }
+  if (scrollLocks === 0) { overflowBeforeLock = document.body.style.overflow; document.body.style.overflow = 'hidden' }
   scrollLocks += 1
 }
-
 function unlockScroll() {
   scrollLocks -= 1
   if (scrollLocks === 0) document.body.style.overflow = overflowBeforeLock
@@ -77,6 +68,15 @@ function focusWithin(container: HTMLElement, preferred: HTMLElement | null) {
   const target = usable ? preferred : (tabbableElements(container)[0] ?? container)
   target.focus()
   if (document.activeElement !== target) container.focus()
+}
+
+function restoreTopLevelFocus(target: HTMLElement | null) {
+  if (target && isFocusable(target)) return target.focus()
+  const candidates = [document.getElementById('main-content'), ...Array.from(document.querySelectorAll<HTMLElement>('main'))]
+  const fallback = candidates.find((el): el is HTMLElement => el !== null && el.isConnected && !isHidden(el))
+  if (!fallback) return
+  if (!isFocusable(fallback)) fallback.tabIndex = -1
+  fallback.focus()
 }
 
 // Every Tab is driven here: native order spans the whole document once positive tabindex is involved.
@@ -177,11 +177,7 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active
       }
       const below = trapStack[trapStack.length - 1]
       if (below) focusWithin(below.container, entry.restoreTo)
-      else if (entry.restoreTo && isFocusable(entry.restoreTo)) entry.restoreTo.focus()
-      else {
-        const main = document.querySelector<HTMLElement>('#main-content, main')
-        if (main && isFocusable(main)) main.focus()
-      }
+      else restoreTopLevelFocus(entry.restoreTo)
     }
   }, [active, containerRef])
 }
