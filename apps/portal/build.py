@@ -437,12 +437,17 @@ def _contribute(lang: Language) -> str:
     return _page(lang, "contribute", title, "contribute", body)
 
 
-def _check_no_symlink(root: object, *parts: str) -> object:
-    """Walk ``root / parts`` refusing any symlinked directory or asset file."""
+def _check_no_symlink(root: object, *parts: str, check_parent: bool = False) -> object:
+    """Walk ``root / parts`` (and optionally ``root.parent``) refusing any symlinked directory or asset file."""
     current = root
-    if isinstance(current, Path) and current.is_symlink():
-        raise ValueError(f"Symlinked portal asset root refused: {current}")
+    if isinstance(current, Path):
+        if check_parent and current.parent.is_symlink():
+            raise ValueError(f"Symlinked portal asset parent refused: {current.parent}")
+        if current.is_symlink():
+            raise ValueError(f"Symlinked portal asset root refused: {current}")
     for part in parts:
+        if "/" in part or "\\" in part or part in ("", ".", ".."):
+            raise ValueError(f"Invalid portal asset path segment: {part!r}")
         current = current.joinpath(part)
         if isinstance(current, Path) and current.is_symlink():
             raise ValueError(f"Symlinked portal asset refused: {current}")
@@ -462,11 +467,11 @@ def build(output: Path, *, results_dir: Path | None = None) -> None:
     known = {row["id"]: row for row in rows}
     # portal.css `@import`s the generated ODS tokens (scripts/build_tokens.py) and fonts.css; these, the
     # optional portal.js enhancement and the offline webfonts all ship byte-for-byte without following symlinks.
-    assets = files("apps.portal")
+    assets = _check_no_symlink(files("apps.portal"), check_parent=True)
     pages: dict[str, str | bytes] = {
         name: _check_no_symlink(assets, name).read_text(encoding="utf-8") for name in ASSETS
     }
-    fonts_root = _check_no_symlink(files("apps.dashboard"), "static", "fonts")
+    fonts_root = _check_no_symlink(files("apps.dashboard"), "static", "fonts", check_parent=True)
     pages.update({f"fonts/{name}": _check_no_symlink(fonts_root, name).read_bytes() for name in FONT_FILES})
 
     def add(name: str, content: str) -> None:

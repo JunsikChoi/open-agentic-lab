@@ -268,3 +268,61 @@ class PortalTests(unittest.TestCase):
                 build(target)
             self.assertEqual(prior.read_text(), "existing")
             self.assertEqual(list(target.iterdir()), [prior])
+
+    def test_builder_rejects_symlinked_asset_ancestors_and_files(self):
+        from apps.portal.build import _check_no_symlink
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            real_apps = root / "real_apps"
+            (real_apps / "portal").mkdir(parents=True)
+            (real_apps / "portal" / "portal.css").write_text("/* ok */")
+            (real_apps / "dashboard" / "static" / "fonts").mkdir(parents=True)
+            (real_apps / "dashboard" / "static" / "fonts" / "font.woff2").write_bytes(b"woff2")
+
+            # Symlinked `apps` parent directory is rejected when check_parent=True
+            link_apps = root / "apps"
+            link_apps.symlink_to(real_apps)
+            with self.assertRaises(ValueError):
+                _check_no_symlink(link_apps / "portal", check_parent=True)
+            with self.assertRaises(ValueError):
+                _check_no_symlink(link_apps / "dashboard", "static", "fonts", check_parent=True)
+
+            # Symlinked package root or leaf asset file is rejected
+            link_portal = root / "portal_link"
+            link_portal.symlink_to(real_apps / "portal")
+            with self.assertRaises(ValueError):
+                _check_no_symlink(link_portal, "portal.css")
+
+            link_font = real_apps / "dashboard" / "static" / "fonts" / "link.woff2"
+            link_font.symlink_to(real_apps / "dashboard" / "static" / "fonts" / "font.woff2")
+            with self.assertRaises(ValueError):
+                _check_no_symlink(real_apps / "dashboard", "static", "fonts", "link.woff2", check_parent=True)
+
+            # Valid real paths pass
+            resolved = _check_no_symlink(real_apps / "dashboard", "static", "fonts", "font.woff2", check_parent=True)
+            self.assertEqual(resolved.read_bytes(), b"woff2")
+
+    def test_builder_stages_atomically_on_write_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "public"
+            original_open = Path.open
+            calls = 0
+
+            def failing_open(path_self: Path, *args, **kwargs):
+                nonlocal calls
+                if ".oal-portal-stage-" in str(path_self):
+                    calls += 1
+                    if calls >= 3:
+                        raise UnicodeEncodeError("utf-8", "", 0, 1, "injected encoding failure")
+                return original_open(path_self, *args, **kwargs)
+
+            with patch.object(Path, "open", failing_open):
+                with self.assertRaises(UnicodeEncodeError):
+                    build(target)
+
+            # No partial output or staging directory left behind; retry succeeds cleanly.
+            self.assertFalse(target.exists())
+            self.assertEqual(list(Path(folder).iterdir()), [])
+            build(target)
+            self.assertTrue((target / "index.html").is_file())
