@@ -46,7 +46,7 @@ export function useArxivDiscovery(activeDomain: string) {
     setTriage(null)
   }, [activeDomain])
 
-  const loadOfflineData = useCallback(async () => {
+  const loadOfflineData = useCallback(async (preferSnapshotId?: string) => {
     const generation = ++generationRef.current
     const requestDomain = activeDomain
     const isCurrent = () => generation === generationRef.current && requestDomain === domainRef.current
@@ -60,6 +60,7 @@ export function useArxivDiscovery(activeDomain: string) {
       if (!isCurrent()) return
       setSnapshots(papersRes.items)
       setSelectedSnapshotId((prev) => {
+        if (preferSnapshotId && papersRes.items.some((s) => s.snapshot_id === preferSnapshotId)) return preferSnapshotId
         if (prev && papersRes.items.some((s) => s.snapshot_id === prev)) return prev
         const firstOk = papersRes.items.find((s) => s.status === 'ok')
         return firstOk?.snapshot_id ?? papersRes.items[0]?.snapshot_id ?? null
@@ -98,8 +99,7 @@ export function useArxivDiscovery(activeDomain: string) {
 
   const afterSearch = async (snapshotId: string, searchedDomain: string) => {
     if (searchedDomain !== domainRef.current) return
-    await loadOfflineData()
-    if (searchedDomain === domainRef.current) setSelectedSnapshotId(snapshotId)
+    await loadOfflineData(snapshotId)
   }
 
   const openAccept = (cand: SynthesizedCandidate) => {

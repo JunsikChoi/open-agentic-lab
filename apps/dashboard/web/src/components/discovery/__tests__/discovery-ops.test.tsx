@@ -294,4 +294,28 @@ describe('Red-team regressions', () => {
     expect(screen.queryByText(emptyText)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
+
+  it('drops stale rejection errors when a modal reopens or changes target, and shows loading while retrying workspace load', async () => {
+    const user = userEvent.setup()
+    let rejectRun: (err: Error) => void = () => {}
+    const onSubmit = vi.fn(() => new Promise<void>((_, rej) => { rejectRun = rej }))
+    const props = { open: true, onClose: vi.fn(), lang: 'en' as Lang, title: 'Accept', notice: null, sourceLabel: '1. Source', submitLabel: 'Accept & Open Project', onSubmit }
+    const { rerender, unmount } = render(<AcceptChecksModal {...props} targetId="cand-1" unverifiedProposal />)
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form')!)
+    rerender(<AcceptChecksModal {...props} open={false} targetId="cand-1" unverifiedProposal />)
+    rerender(<AcceptChecksModal {...props} open targetId="cand-2" unverifiedProposal />)
+    rejectRun(new Error('stale session error'))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText('stale session error')).not.toBeInTheDocument()
+    unmount()
+
+    const retryPending = deferred<void>()
+    setLab('en', { workspace: null, loading: false, error: 'API unreachable', refreshAll: vi.fn(() => retryPending.promise) })
+    renderInRouter(<RunsPage />)
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    expect(screen.queryByText('The local API did not respond.')).not.toBeInTheDocument()
+    retryPending.resolve()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument())
+  })
 })

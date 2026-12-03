@@ -67,11 +67,14 @@ export function SynthesisPanel({
     setSynthActor(defaultActor)
   }, [defaultActor])
 
+  const visitRef = useRef(0)
   const domainRef = useRef(activeDomain)
   domainRef.current = activeDomain
   useEffect(() => {
+    visitRef.current += 1
     setLastRun(null)
     setError(null)
+    setSynthesizing(false)
   }, [activeDomain])
 
   // The snapshot must belong to the active domain before it can be submitted.
@@ -81,6 +84,8 @@ export function SynthesisPanel({
     e.preventDefault()
     if (!okSnapshot || okSnapshot.domain !== activeDomain) return
     const requestDomain = activeDomain
+    const runToken = ++visitRef.current
+    const isCurrent = () => runToken === visitRef.current && requestDomain === domainRef.current
     setError(null)
     setSynthesizing(true)
     try {
@@ -93,7 +98,7 @@ export function SynthesisPanel({
         model: provider === 'mock' ? null : model.trim() || null,
         actor: synthActor.trim() || defaultActor,
       })
-      if (requestDomain !== domainRef.current) return
+      if (!isCurrent()) return
       setLastRun(run)
       if (run.status === 'failed') {
         setError(`Synthesis failed: ${run.error_code ?? 'unknown_error'}`)
@@ -106,11 +111,11 @@ export function SynthesisPanel({
       }
       await onSynthesized(run)
     } catch (err: any) {
-      if (requestDomain !== domainRef.current) return
+      if (!isCurrent()) return
       setError(err?.message ?? 'Synthesis failed')
       notify('error', err?.message ?? 'Synthesis failed')
     } finally {
-      setSynthesizing(false)
+      if (isCurrent()) setSynthesizing(false)
     }
   }
 

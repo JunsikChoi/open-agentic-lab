@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Database, ExternalLink, FileSpreadsheet, Lock, RefreshCw, Sparkles } from 'lucide-react'
@@ -186,7 +187,7 @@ function manifestColumns(lang: Lang): DataTableColumn<WorkspaceManifest>[] {
 
 /** Never show "nothing recorded" while the workspace is still loading or failed to load. */
 function WorkspaceLoadState({ lang, loading, error, onRetry }: { lang: Lang; loading: boolean; error: string | null; onRetry: () => void }) {
-  if (loading && !error) return <Skeleton variant="card" lines={2} />
+  if (loading) return <Skeleton variant="card" lines={2} />
   return (
     <AlertBanner
       tone="danger"
@@ -204,7 +205,15 @@ function WorkspaceLoadState({ lang, loading, error, onRetry }: { lang: Lang; loa
 
 export function InputsPage() {
   const { lang, lab, workspace, loading, error, refreshAll } = useLab()
-  const retry = () => void refreshAll()
+  const [retrying, setRetrying] = useState(false)
+  const retry = async () => {
+    setRetrying(true)
+    try {
+      await refreshAll()
+    } finally {
+      setRetrying(false)
+    }
+  }
   const inputs = workspace?.inputs ?? []
   const manifests = workspace?.manifests ?? []
   const starsDev = lab?.variable_stars_prepared?.development ?? []
@@ -227,7 +236,7 @@ export function InputsPage() {
       </header>
 
       {(!workspace || error) && (
-        <WorkspaceLoadState lang={lang} loading={!workspace && loading} error={error} onRetry={retry} />
+        <WorkspaceLoadState lang={lang} loading={retrying || (!workspace && loading)} error={error} onRetry={retry} />
       )}
 
       <div className="space-y-4">

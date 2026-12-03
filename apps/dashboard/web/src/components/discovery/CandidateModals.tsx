@@ -56,19 +56,24 @@ export function AcceptChecksModal({
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // Synchronous in-flight guard: a second submit before React re-renders is dropped.
-  const pendingRef = useRef(false)
+  // Synchronous in-flight guard + session counter so stale rejections never leak across reopen/target change.
+  const pendingRef = useRef<object | null>(null)
+  const sessionRef = useRef(0)
 
   useEffect(() => {
+    sessionRef.current += 1
     setChecks(EMPTY_CHECKS)
     setReason('')
     setError(null)
+    setSubmitting(false)
   }, [open, targetId])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     if (pendingRef.current) return
-    pendingRef.current = true
+    const run = {}
+    const session = sessionRef.current
+    pendingRef.current = run
     setError(null)
     setSubmitting(true)
     try {
@@ -82,10 +87,10 @@ export function AcceptChecksModal({
         reason: reason.trim(),
       })
     } catch (err) {
-      setError(errorMessage(err, 'Accept failed'))
+      if (session === sessionRef.current) setError(errorMessage(err, 'Accept failed'))
     } finally {
-      pendingRef.current = false
-      setSubmitting(false)
+      if (pendingRef.current === run) pendingRef.current = null
+      if (session === sessionRef.current) setSubmitting(false)
     }
   }
 
@@ -168,26 +173,31 @@ export function TriageDecisionModal({
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const pendingRef = useRef(false)
+  const pendingRef = useRef<object | null>(null)
+  const sessionRef = useRef(0)
 
   useEffect(() => {
+    sessionRef.current += 1
     setReason('')
     setError(null)
+    setSubmitting(false)
   }, [decision, targetId])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     if (!decision || pendingRef.current) return
-    pendingRef.current = true
+    const run = {}
+    const session = sessionRef.current
+    pendingRef.current = run
     setError(null)
     setSubmitting(true)
     try {
       await onSubmit({ decision, reason: reason.trim() })
     } catch (err) {
-      setError(errorMessage(err, 'Triage failed'))
+      if (session === sessionRef.current) setError(errorMessage(err, 'Triage failed'))
     } finally {
-      pendingRef.current = false
-      setSubmitting(false)
+      if (pendingRef.current === run) pendingRef.current = null
+      if (session === sessionRef.current) setSubmitting(false)
     }
   }
 

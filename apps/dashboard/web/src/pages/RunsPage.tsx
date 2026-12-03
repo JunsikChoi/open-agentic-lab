@@ -84,7 +84,7 @@ function runColumns(lang: Lang): DataTableColumn<WorkspaceRun>[] {
 
 /** Never show "nothing recorded" while the workspace is still loading or failed to load. */
 function WorkspaceLoadState({ lang, loading, error, onRetry }: { lang: Lang; loading: boolean; error: string | null; onRetry: () => void }) {
-  if (loading && !error) return <Skeleton variant="card" lines={2} />
+  if (loading) return <Skeleton variant="card" lines={2} />
   return (
     <AlertBanner
       tone="danger"
@@ -102,7 +102,15 @@ function WorkspaceLoadState({ lang, loading, error, onRetry }: { lang: Lang; loa
 
 export function RunsPage() {
   const { lang, workspace, lab, loading, error, refreshAll } = useLab()
-  const retry = () => void refreshAll()
+  const [retrying, setRetrying] = useState(false)
+  const retry = async () => {
+    setRetrying(true)
+    try {
+      await refreshAll()
+    } finally {
+      setRetrying(false)
+    }
+  }
   const [filter, setFilter] = useState<RunFilter>('all')
   const runs = workspace?.runs ?? []
   const filtered = runs.filter((r) => filter === 'all' || r.kind === filter)
@@ -123,7 +131,7 @@ export function RunsPage() {
         </p>
       </header>
 
-      {workspace && error && <WorkspaceLoadState lang={lang} loading={false} error={error} onRetry={retry} />}
+      {workspace && error && <WorkspaceLoadState lang={lang} loading={retrying} error={error} onRetry={retry} />}
 
       <Panel
         title={t(lang, `실행 이력 (${filtered.length})`, `Recorded Runs (${filtered.length})`)}
@@ -147,7 +155,7 @@ export function RunsPage() {
         }
       >
         {!workspace ? (
-          <WorkspaceLoadState lang={lang} loading={loading} error={error} onRetry={retry} />
+          <WorkspaceLoadState lang={lang} loading={loading || retrying} error={error} onRetry={retry} />
         ) : filtered.length === 0 ? (
           <EmptyState
             icon={<Cpu className="h-5 w-5" />}
