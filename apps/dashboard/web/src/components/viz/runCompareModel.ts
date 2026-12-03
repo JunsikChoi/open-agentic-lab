@@ -64,12 +64,13 @@ export type DeltaDirection = 'none' | 'neutral' | 'better' | 'worse' | 'overflow
 export interface MetricDelta {
   text: string
   direction: DeltaDirection
+  pctOverflow?: boolean
 }
 
 /**
  * Exact delta vs baseline; direction is only claimed for known lower-is-better error metrics.
  * Non-finite inputs give '—'; a non-finite difference (e.g. 1e308 - -1e308) is reported as
- * 'overflow' rather than printing +Infinity.
+ * 'overflow' rather than printing +Infinity, and a non-finite relative percentage sets pctOverflow.
  */
 export function formatMetricDelta(metricKey: string, base: number | undefined, curr: number | undefined): MetricDelta {
   if (!Number.isFinite(base) || !Number.isFinite(curr)) return { text: '—', direction: 'none' }
@@ -78,13 +79,14 @@ export function formatMetricDelta(metricKey: string, base: number | undefined, c
   if (!Number.isFinite(diff)) return { text: '—', direction: 'overflow' }
   const sign = diff > 0 ? '+' : ''
   const ratio = b !== 0 ? (diff / Math.abs(b)) * 100 : Number.NaN
+  const pctOverflow = b !== 0 && !Number.isFinite(ratio)
   const pct = Number.isFinite(ratio) ? ` (${sign}${ratio.toFixed(1)}%)` : ''
   const abs = Math.abs(diff)
   const diffText = abs !== 0 && (abs >= 1e9 || abs < 1e-4) ? diff.toExponential(4) : diff.toFixed(4)
   const directional = isLowerBetterMetric(metricKey)
   const direction: DeltaDirection =
     !directional || Math.abs(diff) < 1e-12 ? 'neutral' : diff < 0 ? 'better' : 'worse'
-  return { text: `${sign}${diffText}${pct}`, direction }
+  return { text: `${sign}${diffText}${pct}`, direction, pctOverflow }
 }
 
 /** Metric value only when it is a finite number; NaN/Infinity are treated as missing. */

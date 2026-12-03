@@ -35,16 +35,19 @@ export function RunComparisonChart({ runs, lang }: { runs: ComparableRunSeries[]
   )
   if (runs.length === 0 || allKeys.length === 0) return null
 
-  // Never plot incompatible units on one numeric axis: metrics whose runs report differing
-  // unit strings are excluded from the chart and listed explicitly instead.
+  // Never plot incompatible units on one numeric axis — either within one metric or across
+  // distinct metrics (e.g. length in m vs width in cm).
   const unitsByKey = new Map(
     allKeys.map((k) => [k, metricUnits(runs, (r) => isFiniteNumber(r.metrics[k]), (r) => r.units)] as const),
   )
-  const metricKeys = allKeys.filter((k) => (unitsByKey.get(k)?.length ?? 0) <= 1)
-  const excludedKeys = allKeys.filter((k) => (unitsByKey.get(k)?.length ?? 0) > 1)
+  const candidateKeys = allKeys.filter((k) => (unitsByKey.get(k)?.length ?? 0) <= 1)
+  const axisUnits = Array.from(new Set(candidateKeys.flatMap((k) => unitsByKey.get(k) ?? [])))
+  const crossMetricUnitMismatch = axisUnits.length > 1
+  const metricKeys = crossMetricUnitMismatch ? [] : candidateKeys
+  const excludedKeys = crossMetricUnitMismatch ? allKeys : allKeys.filter((k) => (unitsByKey.get(k)?.length ?? 0) > 1)
 
   const hasDemo = runs.some((r) => r.evidenceClass === 'demo')
-  const distinctUnits = Array.from(new Set(metricKeys.flatMap((k) => unitsByKey.get(k) ?? [])))
+  const distinctUnits = crossMetricUnitMismatch ? axisUnits : Array.from(new Set(metricKeys.flatMap((k) => unitsByKey.get(k) ?? [])))
   const unitText = distinctUnits.join(' / ')
 
   const allValues = runs.flatMap((r) => metricKeys.map((k) => r.metrics[k]).filter(isFiniteNumber))

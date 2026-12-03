@@ -104,6 +104,11 @@ export function MetricDiffTable({
                         {delta && style && (
                           <div className={`mt-0.5 ${style.className}`} data-delta-direction={delta.direction}>
                             Δ {delta.text}
+                            {delta.pctOverflow && (
+                              <span className="ml-1 whitespace-nowrap text-intent-attention-fg">
+                                ({t(lang, '% 수치 범위 초과', '% exceeds numeric range')})
+                              </span>
+                            )}
                             {(style.glyph || delta.direction === 'overflow') && (
                               <span className="ml-1 whitespace-nowrap">
                                 {style.glyph && <span aria-hidden="true">{style.glyph} </span>}

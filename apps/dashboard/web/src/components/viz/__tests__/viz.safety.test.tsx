@@ -147,4 +147,22 @@ describe('RunComparePanel selection + units', () => {
     rerender(<RunComparePanel records={recs} lang="ko" onSelectRecord={vi.fn()} />)
     expect(screen.getAllByText('단위 불일치').length).toBeGreaterThan(0)
   })
+
+  it('refuses a shared chart axis across disjoint metrics with different units and reports relative delta overflow', () => {
+    const unitRecs = [
+      run('run-1', 1, { length: 1 }, 'm'),
+      run('run-2', 2, { width: 100 }, 'cm'),
+    ]
+    const { rerender } = render(<RunComparePanel records={unitRecs} lang="en" onSelectRecord={vi.fn()} />)
+    expect(document.querySelector('svg[aria-label^="Grouped bar chart"]')).toBeNull()
+    expect(document.querySelector('[data-unit-mismatch-list="true"]')!.textContent).toContain('LENGTH')
+    expect(document.querySelector('[data-unit-mismatch-list="true"]')!.textContent).toContain('WIDTH')
+
+    const overflowRecs = [
+      run('run-a', 1, { mae: 1e-308 }, 'mm/day'),
+      run('run-b', 2, { mae: 1e308 }, 'mm/day'),
+    ]
+    rerender(<RunComparePanel records={overflowRecs} lang="en" onSelectRecord={vi.fn()} />)
+    expect(screen.getByText(/% exceeds numeric range/)).toBeInTheDocument()
+  })
 })
