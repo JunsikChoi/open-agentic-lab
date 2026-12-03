@@ -3,6 +3,10 @@ import { t } from '../../i18n'
 
 const SHA256_RE = /^[0-9a-f]{64}$/
 
+export function isSha256(value: string): boolean {
+  return SHA256_RE.test(value)
+}
+
 export interface ReproductionSubmission {
   reproducer: string
   analysis_record_id: string

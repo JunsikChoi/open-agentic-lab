@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { AlertTriangle, Lock, Play } from 'lucide-react'
 import type { Lang, ReservedEvaluation, ReservedEvaluationAction } from '../../types'
-import { formatDateTime, STANDINGS_LABEL, statusName, t } from '../../i18n'
+import { formatDateTime, shortHash, STANDINGS_LABEL, statusName, t } from '../../i18n'
 import { Badge, Button, ConfirmDialog, FOCUS_RING, FormField, HashChip, Panel, Select, statusTone } from '../../design-system'
 
 function EvaluationItem({ ev, isStars, lang, onSelectRecord }: { ev: ReservedEvaluation; isStars: boolean; lang: Lang; onSelectRecord: (id: string) => void }) {
@@ -88,9 +88,12 @@ export function ReservedBasinEvaluationCard({
 }) {
   const prepared = action?.prepared_reserved_sha256 ?? []
   const [chosenSha, setChosenSha] = useState<string>('')
-  const [confirmOpen, setConfirmOpen] = useState(false)
   // Derived during render: a digest that is no longer prepared is never submitted.
   const selectedSha = prepared.includes(chosenSha) ? chosenSha : (prepared[0] ?? '')
+  // The exact target captured when the dialog opened; any change to it closes the dialog unconfirmed.
+  const targetKey = `${action?.method ?? ''}|${selectedSha}|${action?.eligible ? 'eligible' : 'locked'}`
+  const [confirmTarget, setConfirmTarget] = useState<{ key: string; sha: string } | null>(null)
+  if (confirmTarget !== null && confirmTarget.key !== targetKey) setConfirmTarget(null)
 
   if (!action && evaluations.length === 0) return null
 
@@ -101,7 +104,8 @@ export function ReservedBasinEvaluationCard({
   const runLabel = isStars
     ? t(lang, '예비 표본 1회 평가 실행', 'Run Single Reserved Evaluation')
     : t(lang, '예비 유역 1회 평가 실행', 'Run Single Reserved Evaluation')
-  const ackLabel = isStars
+  const digestNote = selectedSha ? ` [SHA-256 ${shortHash(selectedSha, 16)}]` : ''
+  const ackBase = isStars
     ? t(
         lang,
         '승인된 G4 동결 규칙을 예비 표본 보류 데이터에 단 1회 평가함을 명시적으로 확인합니다 (성공 시 해당 프로젝트의 보류 평가는 소진됩니다).',
@@ -112,6 +116,7 @@ export function ReservedBasinEvaluationCard({
         '승인된 G4 동결 예측기를 예비 유역 보류 데이터에 단 1회 평가함을 명시적으로 확인합니다 (성공 시 해당 프로젝트의 보류 평가는 소진됩니다).',
         'I explicitly confirm running the frozen G4 development predictors once on the reserved held-out basin (confirm_reserved_once; a succeeded run spends this project holdout).',
       )
+  const ackLabel = `${ackBase}${digestNote}`
 
   return (
     <Panel
@@ -145,7 +150,7 @@ export function ReservedBasinEvaluationCard({
                 </div>
                 {action.reason && <p className="ods-body-sm [overflow-wrap:anywhere]">{action.reason}</p>}
               </div>
-              <Button variant="outline" disabled={!canRun} loading={busy} onClick={() => setConfirmOpen(true)} leftIcon={<Play className="h-4 w-4" />}>
+              <Button variant="outline" disabled={!canRun} loading={busy} onClick={() => setConfirmTarget({ key: targetKey, sha: selectedSha })} leftIcon={<Play className="h-4 w-4" />}>
                 {runLabel}
               </Button>
             </div>
@@ -194,8 +199,9 @@ export function ReservedBasinEvaluationCard({
       </div>
 
       <ConfirmDialog
-        open={confirmOpen && Boolean(action?.eligible)}
-        onClose={() => setConfirmOpen(false)}
+        key={targetKey}
+        open={confirmTarget !== null && confirmTarget.key === targetKey && Boolean(action?.eligible)}
+        onClose={() => setConfirmTarget(null)}
         tone="holdout"
         title={t(lang, '단일 사용 보류 평가 확인', 'Confirm Single-Use Holdout Evaluation')}
         subtitle={t(
@@ -209,8 +215,11 @@ export function ReservedBasinEvaluationCard({
         requireCheckLabel={ackLabel}
         confirmLoading={busy}
         onConfirm={async () => {
-          await onRunEvaluation(selectedSha || null)
-          setConfirmOpen(false)
+          const target = confirmTarget
+          // Refuse if the target changed after the dialog opened; the operator must acknowledge afresh.
+          if (!target || target.key !== targetKey || !action?.eligible) return setConfirmTarget(null)
+          await onRunEvaluation(target.sha || null)
+          setConfirmTarget(null)
         }}
       >
         {selectedSha && (

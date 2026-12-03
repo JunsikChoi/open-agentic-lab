@@ -25,6 +25,11 @@ import { useWorkbenchData } from '../components/workbench/useWorkbenchData'
  */
 export function ProjectWorkbenchPage() {
   const { projectId } = useParams<{ projectId: string }>()
+  // Keyed by project: drafts, gate rationale, conflicts and open overlays never cross routes.
+  return <ProjectWorkbenchView key={projectId ?? ''} projectId={projectId} />
+}
+
+function ProjectWorkbenchView({ projectId }: { projectId: string | undefined }) {
   const { lang, lab, actor } = useLab()
   const data = useWorkbenchData(projectId)
   const actions = useWorkbenchActions(data)

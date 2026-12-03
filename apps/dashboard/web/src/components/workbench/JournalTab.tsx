@@ -3,6 +3,7 @@ import type { LabRecord, Lang } from '../../types'
 import { formatDateTime, shortHash, STANDINGS_LABEL, t } from '../../i18n'
 import { Badge, FOCUS_RING, Panel, SegmentedControl, statusTone } from '../../design-system'
 import { recordTitle } from './records'
+import { honestTone } from './IndependentReproductionCard'
 import type { JournalFilter } from './stageConfig'
 
 const RUN_KINDS = new Set(['run', 'reserved_evaluation', 'provider_run', 'provider_reservation', 'reproduction_report'])
@@ -23,7 +24,7 @@ export function JournalTab({ records, lang, onInspect }: { records: LabRecord[];
       title={t(lang, '불변 연구 저널', 'Immutable Project Journal')}
       action={
         <SegmentedControl<JournalFilter>
-          size="sm"
+          size="md"
           aria-label={t(lang, '저널 필터', 'Journal filter')}
           value={filter}
           onChange={setFilter}
@@ -52,7 +53,7 @@ export function JournalTab({ records, lang, onInspect }: { records: LabRecord[];
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="ods-mono-data font-semibold text-fg-muted">r{r.revision}</span>
                     <span className="ods-heading-sm text-fg-primary [overflow-wrap:anywhere]">{recordTitle(r, lang)}</span>
-                    <Badge tone={statusTone(r.standing)}>{STANDINGS_LABEL[r.standing ?? 'recorded']?.[lang] ?? r.standing}</Badge>
+                    <Badge tone={honestTone(statusTone(r.standing), r.payload.evidence_class === 'demo')}>{STANDINGS_LABEL[r.standing ?? 'recorded']?.[lang] ?? r.standing}</Badge>
                     {r.payload.evidence_class && <Badge tone={statusTone(r.payload.evidence_class)}>{r.payload.evidence_class}</Badge>}
                   </div>
                   <div className="mt-0.5 ods-caption text-fg-muted [overflow-wrap:anywhere]">

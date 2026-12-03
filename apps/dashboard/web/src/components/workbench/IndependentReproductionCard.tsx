@@ -5,6 +5,12 @@ import { formatDateTime, REPRODUCTION_OUTCOME_LABEL, STANDINGS_LABEL, t } from '
 import { Badge, Button, FOCUS_RING, HashChip, Panel, statusTone } from '../../design-system'
 import { ReproductionModal } from './ReproductionModal'
 import type { ReproductionSubmission } from './reproduction'
+import type { BadgeTone } from '../../design-system'
+
+/** Synthetic evidence is never styled as verified (emerald); it keeps the demo treatment instead. */
+export function honestTone(tone: BadgeTone, synthetic: boolean): BadgeTone {
+  return synthetic && tone === 'verified' ? 'demo' : tone
+}
 
 export interface IndependentReproductionCardProps {
   reproductions: ReproductionReport[]
@@ -75,7 +81,9 @@ export function IndependentReproductionCard(props: IndependentReproductionCardPr
           </p>
         ) : (
           <ul className="space-y-2.5">
-            {reproductions.map((rep) => (
+            {reproductions.map((rep) => {
+              const synthetic = isSynthetic || rep.evidence_class === 'demo'
+              return (
               <li key={rep.id} className="min-w-0 rounded-lg border border-border-default bg-surface-2 p-3">
                 <button
                   type="button"
@@ -84,14 +92,14 @@ export function IndependentReproductionCard(props: IndependentReproductionCardPr
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone={statusTone(rep.outcome)}>{REPRODUCTION_OUTCOME_LABEL[rep.outcome]?.[lang] ?? rep.outcome}</Badge>
-                      <Badge tone={rep.independent_data ? 'verified' : 'attention'}>
+                      <Badge tone={honestTone(statusTone(rep.outcome), synthetic)}>{REPRODUCTION_OUTCOME_LABEL[rep.outcome]?.[lang] ?? rep.outcome}</Badge>
+                      <Badge tone={honestTone(rep.independent_data ? 'verified' : 'attention', synthetic)}>
                         {rep.independent_data ? t(lang, '독립 데이터', 'Independent Data') : t(lang, '동일 데이터', 'Same Data')}
                       </Badge>
-                      <Badge tone={rep.current_lineage ? 'verified' : 'neutral'}>
+                      <Badge tone={honestTone(rep.current_lineage ? 'verified' : 'neutral', synthetic)}>
                         {rep.current_lineage ? STANDINGS_LABEL.current_lineage[lang] : STANDINGS_LABEL.historical_lineage[lang]}
                       </Badge>
-                      {rep.evidence_class === 'demo' && <Badge tone="demo">SYNTHETIC DEMO</Badge>}
+                      {synthetic && <Badge tone="demo">SYNTHETIC DEMO</Badge>}
                     </div>
                     {rep.created_at && (
                       <span className="ods-mono-data text-fg-muted">{formatDateTime(rep.created_at, lang)}</span>
@@ -107,7 +115,8 @@ export function IndependentReproductionCard(props: IndependentReproductionCardPr
                   {rep.dataset_sha256 && <HashChip hash={rep.dataset_sha256} label="DATA" />}
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ul>
         )}
       </Panel>

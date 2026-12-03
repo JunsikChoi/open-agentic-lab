@@ -4,6 +4,7 @@ import { formatDateTime, OUTCOMES_LABEL, STANDINGS_LABEL, stageName, t } from '.
 import { AnalysisMetricsChart } from './Charts'
 import { Badge, CodeBlock, Drawer, FOCUS_RING, HashChip, statusTone } from '../design-system'
 import { collectRecordRefs, recordTitle } from './workbench/records'
+import { honestTone } from './workbench/IndependentReproductionCard'
 import {
   ArtifactContentSection,
   ProviderRunSection,
@@ -32,7 +33,7 @@ function RecordInspectorBody({
       <header className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone="info">rev {record.revision}</Badge>
-          <Badge tone={statusTone(record.standing)}>
+          <Badge tone={honestTone(statusTone(record.standing), payload.evidence_class === 'demo')}>
             {STANDINGS_LABEL[record.standing ?? 'recorded']?.[lang] ?? record.standing}
           </Badge>
           {payload.evidence_class && <Badge tone={statusTone(payload.evidence_class)}>{payload.evidence_class}</Badge>}

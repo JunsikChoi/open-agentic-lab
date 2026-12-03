@@ -29,18 +29,22 @@ export function ExportPanel({
   exportKind: string | null
   lang: Lang
   busy: string | null
-  onApprove: (reason: string) => Promise<boolean>
+  onApprove: (reason: string, revision: number) => Promise<boolean>
   onWrite: () => Promise<ExportReceipt | null>
   onOpenManifest: () => void
 }) {
   const [reason, setReason] = useState('')
-  const [confirmOpen, setConfirmOpen] = useState(false)
+  const revision = wb.project.revision
+  // Revision captured when the dialog opened; a reload to another revision closes it unconfirmed.
+  const [confirmRevision, setConfirmRevision] = useState<number | null>(null)
+  if (confirmRevision !== null && confirmRevision !== revision) setConfirmRevision(null)
+  const synthetic = exportKind === 'synthetic_software_walkthrough'
   const [lastExport, setLastExport] = useState<ExportReceipt | null>(null)
   const kindLabel = exportKind ? (EXPORT_KIND_LABEL[exportKind]?.[lang] ?? exportKind) : null
 
   const requestApproval = (e: FormEvent) => {
     e.preventDefault()
-    if (reason.trim()) setConfirmOpen(true)
+    if (reason.trim()) setConfirmRevision(revision)
   }
   const write = async () => {
     const saved = await onWrite()
@@ -80,8 +84,16 @@ export function ExportPanel({
         </form>
       ) : (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-intent-verified-border bg-intent-verified-bg p-3.5 text-intent-verified-fg">
+          <div
+            data-tone={synthetic ? 'demo' : 'verified'}
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3.5 ${
+              synthetic
+                ? 'ods-demo-hatch border-intent-demo-border text-intent-demo-fg'
+                : 'border-intent-verified-border bg-intent-verified-bg text-intent-verified-fg'
+            }`}
+          >
             <div className="min-w-0 ods-body-sm font-medium">
+              {synthetic && <div className="ods-caption font-bold">SYNTHETIC DEMO</div>}
               <div>{t(lang, '현재 리비전의 로컬 내보내기가 승인되었습니다.', 'Local export is authorized for this revision.')}</div>
               {exportKind && <div className="mt-0.5 ods-mono-data [overflow-wrap:anywhere]">kind: {exportKind} · scope: local_export_only</div>}
             </div>
@@ -111,23 +123,25 @@ export function ExportPanel({
       )}
 
       <ConfirmDialog
-        open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
+        key={revision}
+        open={confirmRevision !== null && confirmRevision === revision}
+        onClose={() => setConfirmRevision(null)}
         tone="accent"
-        title={t(lang, '로컬 내보내기 승인 확인', 'Confirm Local Export Authorization')}
+        title={`${t(lang, '로컬 내보내기 승인 확인', 'Confirm Local Export Authorization')} · r${revision}`}
         subtitle={t(lang, '로컬 내보내기는 출판이 아니며, 외부 제출은 별도의 인간 결정이 필요합니다.', 'Local export is not publication; any external submission needs a separate human decision.')}
         confirmLabel={t(lang, '내보내기 승인', 'Authorize Export')}
         cancelLabel={t(lang, '취소', 'Cancel')}
         closeLabel={t(lang, '닫기', 'Close')}
-        requireCheckLabel={t(
+        requireCheckLabel={`${t(
           lang,
           '현재 리비전의 로컬 초안에 개인정보·미허가 저작물·기밀 정보가 없음을 직접 확인했습니다.',
           'I confirm I checked privacy, licensing and rights for this exact local draft revision.',
-        )}
+        )} (r${revision})`}
         confirmLoading={busy === 'approve-export'}
         onConfirm={async () => {
-          if (await onApprove(reason)) setReason('')
-          setConfirmOpen(false)
+          if (confirmRevision !== revision) return setConfirmRevision(null)
+          if (await onApprove(reason, revision)) setReason('')
+          setConfirmRevision(null)
         }}
       >
         <p className="ods-body-sm text-fg-secondary [overflow-wrap:anywhere]">{reason}</p>

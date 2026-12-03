@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Download, FileJson, ShieldAlert } from 'lucide-react'
 import { buildPublicManifestPreview } from '../api'
@@ -35,9 +35,20 @@ export function PublicManifestModal({
   const [question, setQuestion] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [preview, setPreview] = useState<PublicManifestPreviewResult | null>(null)
+  // The manifest id is stored with the result it produced, so the download name can never drift from it.
+  const [preview, setPreview] = useState<{ manifestId: string; result: PublicManifestPreviewResult } | null>(null)
+  // Bumped on open/close and on every edit: a response from an older session is dropped.
+  const sessionRef = useRef(0)
+  const edit = (setter: (value: string) => void) => (value: string) => {
+    sessionRef.current += 1
+    setPreview(null)
+    setBusy(false)
+    setter(value)
+  }
 
   useEffect(() => {
+    sessionRef.current += 1
+    setBusy(false)
     if (!open) return
     setErr(null)
     setPreview(null)
@@ -58,32 +69,36 @@ export function PublicManifestModal({
     setErr(null)
     setPreview(null)
     setBusy(true)
+    const session = ++sessionRef.current
+    const id = manifestId.trim()
     try {
       const res = await buildPublicManifestPreview(wb.project.id, {
         revision: wb.project.revision,
-        manifest_id: manifestId.trim(),
+        manifest_id: id,
         title: title.trim(),
         rights_statement: rightsStatement.trim(),
         candidate_id: candidateId.trim() || null,
         domain: domain.trim() || null,
         question: question.trim() || null,
       })
-      setPreview(res)
+      if (session !== sessionRef.current) return
+      setPreview({ manifestId: id, result: res })
       notify('success', t(lang, '공개 결과 명세 로컬 미리보기가 생성되었습니다.', 'Local public result manifest preview generated.'))
     } catch (error: any) {
+      if (session !== sessionRef.current) return
       setErr(error?.message ?? t(lang, '공개 명세 미리보기 생성에 실패했습니다.', 'Failed to generate public manifest preview.'))
     } finally {
-      setBusy(false)
+      if (session === sessionRef.current) setBusy(false)
     }
   }
 
   const handleDownload = () => {
     if (!preview) return
-    const blob = new Blob([preview.canonical_json], { type: 'application/json;charset=utf-8' })
+    const blob = new Blob([preview.result.canonical_json], { type: 'application/json;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `${manifestId.trim() || 'public-manifest'}.json`
+    link.download = `${preview.manifestId || 'public-manifest'}.json`
     document.body.appendChild(link)
     link.click()
     link.remove()
@@ -128,22 +143,22 @@ export function PublicManifestModal({
               <TextInput
                 pattern="[a-z][a-z0-9-]{0,63}"
                 value={manifestId}
-                onChange={(e) => setManifestId(e.target.value)}
+                onChange={(e) => edit(setManifestId)(e.target.value)}
                 placeholder="camels-kr-han-2026"
                 className="ods-mono-data"
               />
             </FormField>
             <FormField label={t(lang, '공개 분야 (domain)', 'Public Domain')}>
-              <TextInput value={domain} onChange={(e) => setDomain(e.target.value)} className="ods-mono-data" />
+              <TextInput value={domain} onChange={(e) => edit(setDomain)(e.target.value)} className="ods-mono-data" />
             </FormField>
             <FormField className="sm:col-span-2" required label={t(lang, '공개 제목 (title, 필수)', 'Public Title (Required)')}>
-              <TextInput maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} />
+              <TextInput maxLength={300} value={title} onChange={(e) => edit(setTitle)(e.target.value)} />
             </FormField>
             <FormField label={t(lang, '연결 카탈로그 후보 ID (선택)', 'Catalogue Candidate ID (Optional)')}>
-              <TextInput value={candidateId} onChange={(e) => setCandidateId(e.target.value)} placeholder="optional slug" className="ods-mono-data" />
+              <TextInput value={candidateId} onChange={(e) => edit(setCandidateId)(e.target.value)} placeholder="optional slug" className="ods-mono-data" />
             </FormField>
             <FormField label={t(lang, '공개 연구 질문 (선택)', 'Public Research Question (Optional)')}>
-              <TextInput value={question} onChange={(e) => setQuestion(e.target.value)} />
+              <TextInput value={question} onChange={(e) => edit(setQuestion)(e.target.value)} />
             </FormField>
             <FormField
               className="sm:col-span-2"
@@ -154,7 +169,7 @@ export function PublicManifestModal({
                 rows={2}
                 maxLength={2000}
                 value={rightsStatement}
-                onChange={(e) => setRightsStatement(e.target.value)}
+                onChange={(e) => edit(setRightsStatement)(e.target.value)}
                 placeholder={t(
                   lang,
                   '예: CC-BY-4.0 공개 관측 자료에 기반하며 개인정보·로컬 경로·기밀 정보가 포함되지 않았음을 확인함.',
@@ -176,15 +191,15 @@ export function PublicManifestModal({
           <div className="space-y-3 border-t border-border-default pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <HashChip hash={preview.sha256} label="MANIFEST SHA-256" />
-                <span className="ods-mono-data text-fg-muted">scope: {preview.scope}</span>
+                <HashChip hash={preview.result.sha256} label="MANIFEST SHA-256" />
+                <span className="ods-mono-data text-fg-muted">scope: {preview.result.scope}</span>
               </div>
               <Button variant="outline" onClick={handleDownload} leftIcon={<Download className="h-4 w-4" />}>
-                <span className="min-w-0 [overflow-wrap:anywhere]">{manifestId.trim() || 'manifest'}.json</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{preview.manifestId || 'manifest'}.json</span>
               </Button>
             </div>
             <CodeBlock
-              code={preview.canonical_json}
+              code={preview.result.canonical_json}
               label="public-manifest.json"
               maxHeight={288}
               copyLabel={t(lang, 'JSON 복사', 'Copy JSON')}

@@ -180,10 +180,11 @@ export function useWorkbenchActions(data: WorkbenchData) {
   }
 
   /** Called only from the export ConfirmDialog after the rights acknowledgement is ticked. */
-  const approveExport = async (reason: string): Promise<boolean> => {
+  const approveExport = async (reason: string, confirmedRevision: number): Promise<boolean> => {
     if (!wb) return false
     return perform('approve-export', 'Export approval failed', async () => {
-      await approveLocalExport(wb.project.id, { revision: wb.project.revision, actor, reason: reason.trim(), rights_checked: true })
+      // The acknowledged revision is sent as-is, so a concurrent change surfaces as a 409, never a silent approval.
+      await approveLocalExport(wb.project.id, { revision: confirmedRevision, actor, reason: reason.trim(), rights_checked: true })
       await succeed(t(lang, '로컬 내보내기가 승인되었습니다.', 'Local export authorized for this revision.'))
     })
   }

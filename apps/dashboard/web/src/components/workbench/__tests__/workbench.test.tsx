@@ -54,8 +54,10 @@ describe('ProjectWorkbenchPage · Workbench 2.0 layout', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Repeatability baseline study' })).toBeInTheDocument()
 
     const sticky = screen.getByRole('region', { name: 'Study status summary' })
-    expect(sticky.className).toContain('lg:sticky')
-    expect(sticky.className).toContain('lg:top-[var(--header-height)]')
+    expect(sticky.className).toContain('[@media(min-width:1024px)_and_(min-height:820px)]:sticky')
+    expect(sticky.className).toContain('[@media(min-width:1024px)_and_(min-height:820px)]:top-[var(--header-height)]')
+    expect(within(sticky).getByRole('heading', { level: 1 })).toHaveClass('line-clamp-2')
+    expect(within(sticky).getByRole('heading', { level: 1 })).toHaveAttribute('title', 'Repeatability baseline study')
     expect(within(sticky).getByRole('heading', { level: 1 })).toBeInTheDocument()
     expect(within(sticky).getByRole('button', { name: 'Reopen / Revise Stage' })).toBeInTheDocument()
 

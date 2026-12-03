@@ -45,10 +45,10 @@ export function StudyHeader({
         </p>
       </Surface>
 
-      {/* Sticky study context: stays under the app header on wide screens while the workspace scrolls. */}
+      {/* Sticky study context only on wide and tall viewports, so it never hides the workspace on short screens. */}
       <section
         aria-label={t(lang, '연구 상태 요약', 'Study status summary')}
-        className="z-10 space-y-3 rounded-xl border border-border-default bg-surface-1 px-4 py-3 shadow-[var(--shadow-card)] lg:sticky lg:top-[var(--header-height)]"
+        className="z-10 space-y-3 rounded-xl border border-border-default bg-surface-1 px-4 py-3 shadow-[var(--shadow-card)] [@media(min-width:1024px)_and_(min-height:820px)]:sticky [@media(min-width:1024px)_and_(min-height:820px)]:top-[var(--header-height)]"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1 basis-72">
@@ -63,7 +63,7 @@ export function StudyHeader({
               <Badge tone={statusTone(project.status)}>{statusName(project.status, lang)}</Badge>
               <span className="ods-mono-data text-fg-muted">rev {project.revision}</span>
             </div>
-            <h1 className="mt-1.5 ods-title-lg text-fg-primary [overflow-wrap:anywhere]">{project.title}</h1>
+            <h1 title={project.title} className="mt-1.5 line-clamp-2 ods-title-lg text-fg-primary [overflow-wrap:anywhere]">{project.title}</h1>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <dl className="m-0 flex min-w-0 flex-wrap gap-x-5 gap-y-1 rounded-lg border border-border-subtle bg-surface-2 px-3 py-2">

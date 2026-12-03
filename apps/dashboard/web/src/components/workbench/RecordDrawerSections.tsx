@@ -4,6 +4,7 @@ import type { LabRecord, Lang } from '../../types'
 import { fieldName, REPRODUCTION_OUTCOME_LABEL, t } from '../../i18n'
 import { Badge, FOCUS_RING, HashChip, KeyValueList, statusTone } from '../../design-system'
 import { displayValue } from './records'
+import { honestTone } from './IndependentReproductionCard'
 import type { RecordRef } from './records'
 
 function SectionHeading({ icon, children }: { icon: ReactNode; children: ReactNode }) {
@@ -67,17 +68,18 @@ export function ReproductionSection({ payload, lang }: { payload: Record<string,
     ...(payload.method_sha256 ? [{ key: 'm', label: 'Method SHA-256', value: <HashChip hash={payload.method_sha256} /> }] : []),
     ...(payload.dataset_sha256 ? [{ key: 'd', label: 'Dataset SHA-256', value: <HashChip hash={payload.dataset_sha256} /> }] : []),
   ]
+  const demo = payload.evidence_class === 'demo'
   const metrics = payload.metrics && typeof payload.metrics === 'object' ? Object.entries(payload.metrics) : []
   return (
     <section className="space-y-3 rounded-xl border border-border-default bg-surface-2 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="ods-label-md text-fg-primary">{t(lang, '독립 재현 결과', 'Independent Reproduction Outcome')}</span>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone={statusTone(payload.outcome)}>{REPRODUCTION_OUTCOME_LABEL[payload.outcome]?.[lang] ?? payload.outcome}</Badge>
-          <Badge tone={payload.independent_data ? 'verified' : 'attention'}>
+          <Badge tone={honestTone(statusTone(payload.outcome), demo)}>{REPRODUCTION_OUTCOME_LABEL[payload.outcome]?.[lang] ?? payload.outcome}</Badge>
+          <Badge tone={honestTone(payload.independent_data ? 'verified' : 'attention', demo)}>
             {payload.independent_data ? t(lang, '독립 데이터 사용', 'Independent Data') : t(lang, '동일 데이터 재실행', 'Same Dataset')}
           </Badge>
-          {payload.evidence_class === 'demo' && <Badge tone="demo">SYNTHETIC DEMO</Badge>}
+          {demo && <Badge tone="demo">SYNTHETIC DEMO</Badge>}
         </div>
       </div>
       <KeyValueList columns={2} items={items} />
