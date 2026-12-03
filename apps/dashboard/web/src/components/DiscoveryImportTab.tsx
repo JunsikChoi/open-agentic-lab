@@ -148,24 +148,32 @@ export function DiscoveryImportTab({ sampleCandidate }: { sampleCandidate?: Enri
   const [err, setErr] = useState<string | null>(null)
   const [result, setResult] = useState<ImportedPublicBriefResult | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  // Validation request sequence: any edit invalidates an in-flight validation of the old JSON.
+  const validationSeqRef = useRef(0)
 
   const resetReport = () => {
+    validationSeqRef.current += 1
     setErr(null)
     setResult(null)
+    setValidating(false)
+  }
+
+  /** Every content change clears the report so it can never describe edited JSON. */
+  const updateJson = (next: string) => {
+    setRawJson(next)
+    resetReport()
   }
 
   const handleLoadSample = () => {
     if (!sampleCandidate) return
-    setRawJson(JSON.stringify(briefEnvelope(sampleCandidate), null, 2))
-    resetReport()
+    updateJson(JSON.stringify(briefEnvelope(sampleCandidate), null, 2))
   }
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     try {
-      setRawJson(await file.text())
-      resetReport()
+      updateJson(await file.text())
     } catch {
       setErr(t(lang, '선택한 JSON 파일을 읽을 수 없습니다.', 'Could not read selected JSON file.'))
     }
@@ -185,17 +193,21 @@ export function DiscoveryImportTab({ sampleCandidate }: { sampleCandidate?: Enri
       setErr(t(lang, '최상위 값은 JSON 객체여야 합니다.', 'Top-level value must be a JSON object.'))
       return
     }
+    const seq = validationSeqRef.current
     setValidating(true)
     try {
-      setResult(await importPublicBrief(parsed as Record<string, unknown>))
+      const report = await importPublicBrief(parsed as Record<string, unknown>)
+      if (seq !== validationSeqRef.current) return
+      setResult(report)
       notify(
         'success',
         t(lang, '공개 브리프 검증 완료 (데이터 전용, 권한 부여 없음).', 'Public brief validated (data-only, zero permissions granted).'),
       )
     } catch (error: any) {
+      if (seq !== validationSeqRef.current) return
       setErr(error?.message ?? t(lang, '공개 브리프 검증에 실패했습니다.', 'Public brief validation failed.'))
     } finally {
-      setValidating(false)
+      if (seq === validationSeqRef.current) setValidating(false)
     }
   }
 
@@ -255,7 +267,7 @@ export function DiscoveryImportTab({ sampleCandidate }: { sampleCandidate?: Enri
               rows={10}
               required
               value={rawJson}
-              onChange={(e) => setRawJson(e.target.value)}
+              onChange={(e) => updateJson(e.target.value)}
               placeholder='{"schema_version": 1, "kind": "public_problem_brief", ...}'
             />
           </FormField>

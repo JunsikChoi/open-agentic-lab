@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Database, ExternalLink, FileSpreadsheet, Lock, Sparkles } from 'lucide-react'
+import { Database, ExternalLink, FileSpreadsheet, Lock, RefreshCw, Sparkles } from 'lucide-react'
 import { useLab } from '../context/LabContext'
 import { domainName, safeHttpsUrl, statusName, t } from '../i18n'
 import type { Lang, WorkspaceInput, WorkspaceManifest } from '../types'
 import { CoverageBars } from '../components/Charts'
 import {
+  AlertBanner,
   Badge,
+  Button,
   CodeBlock,
   DataTable,
   EmptyState,
@@ -14,6 +16,7 @@ import {
   KeyValueList,
   LinkButton,
   Panel,
+  Skeleton,
   statusTone,
 } from '../design-system'
 import type { DataTableColumn } from '../design-system'
@@ -181,8 +184,27 @@ function manifestColumns(lang: Lang): DataTableColumn<WorkspaceManifest>[] {
   ]
 }
 
+/** Never show "nothing recorded" while the workspace is still loading or failed to load. */
+function WorkspaceLoadState({ lang, loading, error, onRetry }: { lang: Lang; loading: boolean; error: string | null; onRetry: () => void }) {
+  if (loading && !error) return <Skeleton variant="card" lines={2} />
+  return (
+    <AlertBanner
+      tone="danger"
+      title={t(lang, '작업공간 데이터를 불러오지 못했습니다', 'Workspace data could not be loaded')}
+      action={
+        <Button size="sm" variant="outline" leftIcon={<RefreshCw className="h-3.5 w-3.5" />} onClick={onRetry}>
+          {t(lang, '다시 시도', 'Retry')}
+        </Button>
+      }
+    >
+      {error ?? t(lang, '로컬 API 응답이 없습니다.', 'The local API did not respond.')}
+    </AlertBanner>
+  )
+}
+
 export function InputsPage() {
-  const { lang, lab, workspace } = useLab()
+  const { lang, lab, workspace, loading, error, refreshAll } = useLab()
+  const retry = () => void refreshAll()
   const inputs = workspace?.inputs ?? []
   const manifests = workspace?.manifests ?? []
   const starsDev = lab?.variable_stars_prepared?.development ?? []
@@ -203,6 +225,10 @@ export function InputsPage() {
           )}
         </p>
       </header>
+
+      {(!workspace || error) && (
+        <WorkspaceLoadState lang={lang} loading={!workspace && loading} error={error} onRetry={retry} />
+      )}
 
       <div className="space-y-4">
         {inputs.map((item) => (
@@ -263,7 +289,9 @@ export function InputsPage() {
         title={t(lang, `프로젝트별 데이터 명세서 (${manifests.length})`, `Submitted Project Dataset Manifests (${manifests.length})`)}
         subtitle={t(lang, '모든 허용 분야의 프로젝트에 제출된 현재 데이터 명세', 'Current dataset manifests across all studies regardless of source adapter')}
       >
-        {manifests.length === 0 ? (
+        {!workspace ? (
+          <p className="ods-body-sm text-fg-muted">{t(lang, '작업공간을 불러온 뒤 표시됩니다.', 'Shown once the workspace has loaded.')}</p>
+        ) : manifests.length === 0 ? (
           <EmptyState
             icon={<FileSpreadsheet className="h-5 w-5" />}
             title={t(lang, '제출된 데이터 명세가 없습니다', 'No dataset manifests submitted')}

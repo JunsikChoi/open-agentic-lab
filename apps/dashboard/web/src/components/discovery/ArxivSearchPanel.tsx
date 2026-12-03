@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Globe, Plus, Search } from 'lucide-react'
 import { searchArxivPapers } from '../../api'
@@ -64,7 +64,7 @@ export function ArxivSearchPanel({
 }: {
   activeDomain: string
   domainDef: Pick<CustomDomainDefinition, 'default_query' | 'arxiv_categories'> | null
-  onSearched: (snapshotId: string) => Promise<void>
+  onSearched: (snapshotId: string, domain: string) => Promise<void>
 }) {
   const { lang, notify } = useLab()
   const [queryText, setQueryText] = useState(domainDef?.default_query ?? '')
@@ -74,6 +74,9 @@ export function ArxivSearchPanel({
   const [searching, setSearching] = useState(false)
   const [searchErr, setSearchErr] = useState<string | null>(null)
   const [cooldownHint, setCooldownHint] = useState<string | null>(null)
+
+  const domainRef = useRef(activeDomain)
+  domainRef.current = activeDomain
 
   useEffect(() => {
     setQueryText(domainDef?.default_query ?? '')
@@ -85,19 +88,23 @@ export function ArxivSearchPanel({
     setSearchErr(null)
     setCooldownHint(null)
     setSearching(true)
+    const requestDomain = activeDomain
     try {
       const snap = await searchArxivPapers({
-        domain: activeDomain,
+        domain: requestDomain,
         query: queryText.trim() || null,
         max_results: maxResults,
         categories: scope === 'domain' ? null : [],
         sort: sortBy,
       })
+      // A late response for a previously selected domain is dropped.
+      if (requestDomain !== domainRef.current) return
       if (snap.next_fetch_at) setCooldownHint(snap.next_fetch_at)
       if (snap.status === 'failed') notify('error', `arXiv: ${snap.error ?? 'failed'}`)
       else notify('success', t(lang, `arXiv 스냅샷 저장 완료 (${snap.paper_count}편)`, `Saved arXiv snapshot (${snap.paper_count} papers).`))
-      await onSearched(snap.snapshot_id)
+      await onSearched(snap.snapshot_id, requestDomain)
     } catch (err: any) {
+      if (requestDomain !== domainRef.current) return
       setSearchErr(err?.message ?? 'arXiv search failed')
       notify('error', err?.message ?? 'arXiv search failed')
     } finally {

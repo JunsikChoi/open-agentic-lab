@@ -13,9 +13,9 @@ const LOCAL_ENDPOINT_PRESETS = [
 ] as const
 
 const PRESET_CHIP =
-  'inline-flex min-h-[var(--btn-height-sm)] items-center rounded-lg border px-2.5 ods-mono-data transition-colors ' +
+  'inline-flex min-h-[var(--touch-desktop-min)] items-center rounded-lg border px-2.5 ods-mono-data transition-colors ' +
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ' +
-  '[@media(pointer:coarse)]:min-h-[var(--touch-coarse-min)]'
+  'pointer-coarse:min-h-[var(--touch-coarse-min)]'
 
 export function ProviderSettingsPanel({ state }: { state: ProviderSettingsState }) {
   const { lang } = useLab()

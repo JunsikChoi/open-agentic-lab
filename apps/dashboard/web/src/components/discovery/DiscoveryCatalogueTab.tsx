@@ -236,6 +236,7 @@ export function DiscoveryCatalogueTab({
 
       <AcceptChecksModal
         open={acceptOpen && Boolean(selected)}
+        targetId={selected?.id ?? null}
         onClose={() => setAcceptOpen(false)}
         lang={lang}
         title={t(lang, '후보 질문 검토 수락 및 프로젝트 생성', 'Accept Reviewed Candidate & Open Study')}
@@ -256,6 +257,7 @@ export function DiscoveryCatalogueTab({
 
       <TriageDecisionModal
         decision={selected ? triage : null}
+        targetId={selected?.id ?? null}
         onClose={() => setTriage(null)}
         lang={lang}
         title={triage === 'declined' ? t(lang, '후보 기각 기록', 'Decline Candidate') : t(lang, '후보 보류 기록', 'Defer Candidate')}

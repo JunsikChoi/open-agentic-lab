@@ -1,8 +1,8 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { t } from '../../i18n'
 import type { Lang } from '../../types'
-import { AlertBanner, Button, FormField, Modal, TextArea, TextInput } from '../../design-system'
+import { AlertBanner, Badge, Button, FormField, Modal, TextArea, TextInput } from '../../design-system'
 
 export interface AcceptChecks {
   source: string
@@ -25,6 +25,8 @@ function errorMessage(err: unknown, fallback: string): string {
  */
 export function AcceptChecksModal({
   open,
+  targetId,
+  unverifiedProposal = false,
   onClose,
   lang,
   title,
@@ -35,6 +37,10 @@ export function AcceptChecksModal({
   onSubmit,
 }: {
   open: boolean
+  /** Candidate / proposal id: the form resets whenever it changes. */
+  targetId: string | null
+  /** Synthesized LLM output: shows the explicit bilingual UNVERIFIED LLM PROPOSAL label. */
+  unverifiedProposal?: boolean
   onClose: () => void
   lang: Lang
   title: string
@@ -50,16 +56,19 @@ export function AcceptChecksModal({
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Synchronous in-flight guard: a second submit before React re-renders is dropped.
+  const pendingRef = useRef(false)
 
   useEffect(() => {
-    if (!open) return
     setChecks(EMPTY_CHECKS)
     setReason('')
     setError(null)
-  }, [open])
+  }, [open, targetId])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
+    if (pendingRef.current) return
+    pendingRef.current = true
     setError(null)
     setSubmitting(true)
     try {
@@ -75,6 +84,7 @@ export function AcceptChecksModal({
     } catch (err) {
       setError(errorMessage(err, 'Accept failed'))
     } finally {
+      pendingRef.current = false
       setSubmitting(false)
     }
   }
@@ -108,6 +118,16 @@ export function AcceptChecksModal({
     >
       <form id={formId} onSubmit={handleSubmit} className="space-y-3.5">
         {error && <AlertBanner tone="danger">{error}</AlertBanner>}
+        {unverifiedProposal && (
+          <div className="flex flex-wrap gap-1.5">
+            <Badge tone="agent" className="font-bold" lang="ko">
+              미검증 LLM 제안
+            </Badge>
+            <Badge tone="agent" className="font-bold" lang="en">
+              UNVERIFIED LLM PROPOSAL
+            </Badge>
+          </div>
+        )}
         {notice}
         {items.map(([key, label]) => (
           <FormField key={key} label={label} required>
@@ -129,6 +149,7 @@ export function AcceptChecksModal({
 /** Defer / decline with a required written rationale. */
 export function TriageDecisionModal({
   decision,
+  targetId,
   onClose,
   lang,
   title,
@@ -136,6 +157,7 @@ export function TriageDecisionModal({
   onSubmit,
 }: {
   decision: TriageDecision | null
+  targetId: string | null
   onClose: () => void
   lang: Lang
   title: string
@@ -146,16 +168,17 @@ export function TriageDecisionModal({
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const pendingRef = useRef(false)
 
   useEffect(() => {
-    if (!decision) return
     setReason('')
     setError(null)
-  }, [decision])
+  }, [decision, targetId])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!decision) return
+    if (!decision || pendingRef.current) return
+    pendingRef.current = true
     setError(null)
     setSubmitting(true)
     try {
@@ -163,6 +186,7 @@ export function TriageDecisionModal({
     } catch (err) {
       setError(errorMessage(err, 'Triage failed'))
     } finally {
+      pendingRef.current = false
       setSubmitting(false)
     }
   }

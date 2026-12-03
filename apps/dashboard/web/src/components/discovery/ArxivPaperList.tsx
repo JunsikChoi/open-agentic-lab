@@ -79,7 +79,7 @@ function ExtLink({ href, label, tone }: { href: string; label: string; tone: 'ac
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex items-center gap-1 ods-label-md hover:underline ${tone === 'accent' ? 'text-accent' : 'text-fg-secondary'}`}
+      className={`inline-flex min-h-[var(--touch-desktop-min)] items-center gap-1 rounded-md px-1 ods-label-md hover:underline pointer-coarse:min-h-[var(--touch-coarse-min)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${tone === 'accent' ? 'text-accent' : 'text-fg-secondary'}`}
     >
       <span>{label}</span>
       <ExternalLink aria-hidden="true" className="h-3 w-3" />

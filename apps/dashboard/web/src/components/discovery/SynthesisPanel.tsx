@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Bot, Sparkles } from 'lucide-react'
 import { synthesizeDiscovery } from '../../api'
@@ -67,16 +67,25 @@ export function SynthesisPanel({
     setSynthActor(defaultActor)
   }, [defaultActor])
 
-  const okSnapshot = snapshot?.status === 'ok' ? snapshot : null
+  const domainRef = useRef(activeDomain)
+  domainRef.current = activeDomain
+  useEffect(() => {
+    setLastRun(null)
+    setError(null)
+  }, [activeDomain])
+
+  // The snapshot must belong to the active domain before it can be submitted.
+  const okSnapshot = snapshot?.status === 'ok' && snapshot.domain === activeDomain ? snapshot : null
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!okSnapshot) return
+    if (!okSnapshot || okSnapshot.domain !== activeDomain) return
+    const requestDomain = activeDomain
     setError(null)
     setSynthesizing(true)
     try {
       const run = await synthesizeDiscovery({
-        domain: activeDomain,
+        domain: requestDomain,
         snapshot_id: okSnapshot.snapshot_id,
         arxiv_ids: selectedIds.length > 0 ? selectedIds : null,
         focus: focus.trim() || null,
@@ -84,6 +93,7 @@ export function SynthesisPanel({
         model: provider === 'mock' ? null : model.trim() || null,
         actor: synthActor.trim() || defaultActor,
       })
+      if (requestDomain !== domainRef.current) return
       setLastRun(run)
       if (run.status === 'failed') {
         setError(`Synthesis failed: ${run.error_code ?? 'unknown_error'}`)
@@ -96,6 +106,7 @@ export function SynthesisPanel({
       }
       await onSynthesized(run)
     } catch (err: any) {
+      if (requestDomain !== domainRef.current) return
       setError(err?.message ?? 'Synthesis failed')
       notify('error', err?.message ?? 'Synthesis failed')
     } finally {

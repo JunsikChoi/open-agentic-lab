@@ -1,8 +1,8 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ArxivSnapshot, EvaluationReport, Lang, LabSummary, ProviderSettings, SynthesizedCandidate } from '../../../types'
+import type { EnrichedCandidate, EvaluationReport, ImportedPublicBriefResult, Lang, WorkspaceSnapshot } from '../../../types'
 
 const api = vi.hoisted(() => ({
   fetchPapers: vi.fn(),
@@ -12,6 +12,8 @@ const api = vi.hoisted(() => ({
   runOfflineEvaluation: vi.fn(),
   registerDomain: vi.fn(),
   fetchLab: vi.fn(),
+  importPublicBrief: vi.fn(),
+  synthesizeDiscovery: vi.fn(),
 }))
 
 vi.mock('../../../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../../api')>()), ...api }))
@@ -23,103 +25,38 @@ import { ApiError } from '../../../api'
 import { CustomDomainModal } from '../../CustomDomainModal'
 import { DiscoveryArxivTab } from '../../DiscoveryArxivTab'
 import { SettingsPage } from '../../../pages/SettingsPage'
+import { DiscoveryImportTab } from '../../DiscoveryImportTab'
+import { InputsPage } from '../../../pages/InputsPage'
+import { RunsPage } from '../../../pages/RunsPage'
 import { arxivStepStates } from '../ArxivProgress'
+import { AcceptChecksModal } from '../CandidateModals'
+import { candidate, labSummary, providerSettings, snapshot, snapshotFor } from './fixtures'
 
-const providerSettings: ProviderSettings = {
-  revision: 0,
-  updated_at: null,
-  updated_by: null,
-  endpoint_url: 'http://127.0.0.1:8080',
-  endpoint_remote: false,
-  allow_remote: false,
-  default_model: null,
-  max_project_calls: 12,
-  max_role_calls: 4,
-  timeout_seconds: 60,
-  api_key_env: null,
-  api_key_present: false,
-  explicit: [],
-  bounds: { max_project_calls: [1, 100], max_role_calls: [1, 50], timeout_seconds: [5, 180] },
-  providers: ['mock', 'llama.cpp', 'openai_compat'],
-}
+const emptyWorkspace = { inputs: [], manifests: [], runs: [] } as unknown as WorkspaceSnapshot
 
-const labSummary = {
-  domains: ['hydrology', 'world_models'],
-  domain_registry: {
-    builtin: [],
-    custom: [{ id: 'world_models', label_en: 'World Models & JEPA', label_ko: 'AI 월드 모델 (JEPA)', default_query: 'JEPA', arxiv_categories: ['cs.LG'] }],
-    presets: [],
-  },
-  provider_settings: providerSettings,
-  llama_server: { checked: false, reachable: null, endpoint: 'http://127.0.0.1:8080' },
-  data_dir: '/tmp/lab',
-  schema_version: 1,
-} as unknown as LabSummary
-
-const paper = (id: string, title: string) => ({
-  arxiv_id: id,
-  version: 'v1',
-  title,
-  authors: ['A. Author'],
-  author_count: 1,
-  published: '2024-01-01',
-  updated: null,
-  summary: 'Abstract text.',
-  categories: ['cs.LG'],
-  url: `https://arxiv.org/abs/${id}`,
-  pdf_url: `https://arxiv.org/pdf/${id}`,
-})
-
-const snapshot = {
-  snapshot_id: 'snap-1',
-  domain: 'world_models',
-  query: 'JEPA',
-  search_query: 'all:JEPA',
-  sort: 'relevance',
-  fetched_at: '2026-01-01T00:00:00Z',
-  status: 'ok',
-  error: null,
-  sha256: 'a'.repeat(64),
-  paper_count: 2,
-  total_results: 2,
-  papers: [paper('2401.10001', 'Joint-Embedding Predictive Architectures'), paper('2402.20002', 'Latent Rollouts')],
-  verification: 'metadata_snapshot',
-} as unknown as ArxivSnapshot
-
-const candidate = {
-  id: 'synth-1',
-  domain: 'world_models',
-  snapshot_id: 'snap-1',
-  snapshot_sha256: 'b'.repeat(64),
-  provider: 'mock',
-  model: 'mock-synthesis',
-  created_at: '2026-01-01T00:00:00Z',
-  title: 'Latent vs pixel objectives',
-  question: 'Do latent objectives generalize better?',
-  summary: 's',
-  known_gap: 'g',
-  validation: 'v',
-  uncertainty: 'u',
-  cited_arxiv_ids: ['2401.10001'],
-  ungrounded_citations: [],
-  suggested_criteria: {},
-  score: 70,
-  source_papers: [snapshot.papers[0]],
-  sha256: 'c'.repeat(64),
-  triage_status: 'unreviewed',
-  triage_revision: 0,
-  triage_history: [],
-} as unknown as SynthesizedCandidate
-
-function setLab(lang: Lang) {
+function setLab(lang: Lang, extra: Record<string, unknown> = {}) {
   lab.value = {
     lang,
     lab: labSummary,
+    workspace: emptyWorkspace,
+    loading: false,
+    error: null,
     actor: 'tester',
     setActor: vi.fn(),
     notify: vi.fn(),
     refreshAll: vi.fn().mockResolvedValue(undefined),
+    ...extra,
   }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 const renderInRouter = (ui: React.ReactNode) => render(<MemoryRouter>{ui}</MemoryRouter>)
@@ -255,5 +192,106 @@ describe('SettingsPage', () => {
     expect(await screen.findByText('12 / 12 Passed')).toBeInTheDocument()
     expect(screen.getByText('oal-offline-safeguards/v1')).toBeInTheDocument()
     expect(screen.getAllByText('PASS')).toHaveLength(12)
+  })
+})
+
+describe('Red-team regressions', () => {
+  const tab = (domain: string) => (
+    <MemoryRouter>
+      <DiscoveryArxivTab selectedDomain={domain} onSelectDomain={vi.fn()} onQuickRegisterPreset={vi.fn()} />
+    </MemoryRouter>
+  )
+
+  it('drops a stale domain response and clears selection when the domain switches', async () => {
+    const slowA = deferred<{ items: unknown[] }>()
+    api.fetchPapers.mockImplementation(({ domain }: { domain: string }) =>
+      domain === 'hydrology' ? slowA.promise : Promise.resolve({ items: [snapshotFor('world_models', 'snap-b', 'Domain B paper')] }),
+    )
+    api.fetchSynthesizedDiscovery.mockResolvedValue({ items: [], runs: [] })
+    const { rerender } = render(tab('hydrology'))
+    rerender(tab('world_models'))
+    expect(await screen.findByText('Domain B paper')).toBeInTheDocument()
+    slowA.resolve({ items: [snapshotFor('hydrology', 'snap-a', 'Domain A paper')] })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText('Domain A paper')).not.toBeInTheDocument()
+    expect(screen.getAllByText('snap-b').length).toBeGreaterThan(0)
+    expect(screen.queryByText('snap-a')).not.toBeInTheDocument()
+  })
+
+  it('never leaves Domain A papers selectable after Domain B fails to load', async () => {
+    api.fetchPapers.mockImplementation(({ domain }: { domain: string }) =>
+      domain === 'hydrology' ? Promise.resolve({ items: [snapshotFor('hydrology', 'snap-a', 'Domain A paper')] }) : Promise.reject(new Error('offline')),
+    )
+    api.fetchSynthesizedDiscovery.mockResolvedValue({ items: [], runs: [] })
+    const { rerender } = render(tab('hydrology'))
+    expect(await screen.findByText('Domain A paper')).toBeInTheDocument()
+    rerender(tab('world_models'))
+    await waitFor(() => expect(screen.queryByText('Domain A paper')).not.toBeInTheDocument())
+    expect(screen.queryByRole('region', { name: 'Paper selection bar' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Synthesize Research Gaps/ })).toBeDisabled()
+    expect(api.synthesizeDiscovery).not.toHaveBeenCalled()
+  })
+
+  it('resets checks per target, guards double submit and labels LLM proposals in EN and KO', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<void>()
+    const onSubmit = vi.fn(() => pending.promise)
+    const props = { open: true, onClose: vi.fn(), lang: 'en' as Lang, title: 'Accept', notice: null, sourceLabel: '1. Source', submitLabel: 'Accept & Open Project', onSubmit }
+    const { rerender } = render(<AcceptChecksModal {...props} targetId="cand-1" unverifiedProposal />)
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('UNVERIFIED LLM PROPOSAL')).toBeInTheDocument()
+    expect(within(dialog).getByText('미검증 LLM 제안')).toBeInTheDocument()
+    const inputs = () => Array.from(screen.getByRole('dialog').querySelectorAll('input'))
+    for (const input of inputs()) await user.type(input, 'checked')
+    await user.type(screen.getByRole('dialog').querySelector('textarea')!, 'why')
+
+    const form = screen.getByRole('dialog').querySelector('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    pending.resolve()
+
+    rerender(<AcceptChecksModal {...props} targetId="cand-2" unverifiedProposal />)
+    await waitFor(() => expect(inputs().every((i) => i.value === '')).toBe(true))
+    expect(screen.getByRole('dialog').querySelector('textarea')).toHaveValue('')
+  })
+
+  it('ignores a slow validation of edited JSON and clears the report on every edit', async () => {
+    const user = userEvent.setup()
+    const report = { relation: 'identical_to_installed', data_only: true, permissions_granted: [], executable_content: 'none', required_review: [], installed_revision: 1, brief: { id: 'b', revision: 1, domain: 'hydrology', sha256: 'd'.repeat(64), catalogued_on: '2026', title: 'Brief', question: 'q', summary: 's', known_gap: 'g', criteria: {}, score: 1, source_title: 'src', source_url: '', data_url: '' } } as unknown as ImportedPublicBriefResult
+    const slow = deferred<ImportedPublicBriefResult>()
+    api.importPublicBrief.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(report)
+    render(<DiscoveryImportTab sampleCandidate={{ id: 'x' } as unknown as EnrichedCandidate} />)
+    const area = screen.getByRole('textbox')
+    fireEvent.change(area, { target: { value: '{"brief":"A"}' } })
+    await user.click(screen.getByRole('button', { name: 'Validate Brief (Data-Only)' }))
+    fireEvent.change(area, { target: { value: '{"brief":"B"}' } })
+    slow.resolve(report)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText('Data-Only Brief Validation Report')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Validate Brief (Data-Only)' }))
+    expect(await screen.findByText('Data-Only Brief Validation Report')).toBeInTheDocument()
+    fireEvent.change(area, { target: { value: '{"brief":"C"}' } })
+    expect(screen.queryByText('Data-Only Brief Validation Report')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['RunsPage', () => <RunsPage />, 'No runs recorded yet'],
+    ['InputsPage', () => <InputsPage />, 'No dataset manifests submitted'],
+  ])('%s shows load errors with Retry instead of a false empty state', async (_name, page, emptyText) => {
+    const user = userEvent.setup()
+    setLab('en', { workspace: null, loading: false, error: 'API unreachable' })
+    const { unmount } = renderInRouter(page())
+    expect(screen.getByText('API unreachable')).toBeInTheDocument()
+    expect(screen.queryByText(emptyText)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect((lab.value as { refreshAll: ReturnType<typeof vi.fn> }).refreshAll).toHaveBeenCalled()
+    unmount()
+
+    setLab('en', { workspace: null, loading: true, error: null })
+    renderInRouter(page())
+    expect(screen.queryByText(emptyText)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 })

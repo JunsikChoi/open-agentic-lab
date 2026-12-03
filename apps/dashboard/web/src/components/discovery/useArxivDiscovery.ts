@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { acceptSynthesizedCandidate, fetchPapers, fetchSynthesizedDiscovery, triageSynthesizedCandidate } from '../../api'
 import { useLab } from '../../context/LabContext'
@@ -27,14 +27,37 @@ export function useArxivDiscovery(activeDomain: string) {
   const [acceptOpen, setAcceptOpen] = useState(false)
   const [triage, setTriage] = useState<TriageDecision | null>(null)
 
+  // Monotonic request generation + live domain ref: a response is applied only if it is the
+  // latest request AND still for the active domain, so Domain A can never overwrite Domain B.
+  const generationRef = useRef(0)
+  const domainRef = useRef(activeDomain)
+  domainRef.current = activeDomain
+
+  // Clear everything synchronously on a domain switch, before the new request settles.
+  useEffect(() => {
+    generationRef.current += 1
+    setSnapshots([])
+    setSelectedSnapshotId(null)
+    setSelectedArxivIds([])
+    setSynthItems([])
+    setSynthRuns([])
+    setActiveCandidate(null)
+    setAcceptOpen(false)
+    setTriage(null)
+  }, [activeDomain])
+
   const loadOfflineData = useCallback(async () => {
+    const generation = ++generationRef.current
+    const requestDomain = activeDomain
+    const isCurrent = () => generation === generationRef.current && requestDomain === domainRef.current
     setSnapshotsLoading(true)
     setSynthLoading(true)
     try {
       const [papersRes, synthRes] = await Promise.all([
-        fetchPapers({ domain: activeDomain, limit: 30 }),
-        fetchSynthesizedDiscovery(activeDomain),
+        fetchPapers({ domain: requestDomain, limit: 30 }),
+        fetchSynthesizedDiscovery(requestDomain),
       ])
+      if (!isCurrent()) return
       setSnapshots(papersRes.items)
       setSelectedSnapshotId((prev) => {
         if (prev && papersRes.items.some((s) => s.snapshot_id === prev)) return prev
@@ -44,10 +67,13 @@ export function useArxivDiscovery(activeDomain: string) {
       setSynthItems(synthRes.items)
       setSynthRuns(synthRes.runs)
     } catch (err: any) {
+      if (!isCurrent()) return
       notify('error', err?.message ?? 'Failed to load cached arXiv snapshots')
     } finally {
-      setSnapshotsLoading(false)
-      setSynthLoading(false)
+      if (isCurrent()) {
+        setSnapshotsLoading(false)
+        setSynthLoading(false)
+      }
     }
   }, [activeDomain, notify])
 
@@ -55,7 +81,9 @@ export function useArxivDiscovery(activeDomain: string) {
     loadOfflineData()
   }, [loadOfflineData])
 
-  const selectedSnapshot = snapshots.find((s) => s.snapshot_id === selectedSnapshotId) ?? null
+  // Only a snapshot of the active domain can ever be selected or used as synthesis input.
+  const selectedSnapshot =
+    snapshots.find((s) => s.snapshot_id === selectedSnapshotId && s.domain === activeDomain) ?? null
   const selectedOk = selectedSnapshot?.status === 'ok' ? selectedSnapshot : null
 
   // A newly selected OK snapshot pre-selects all of its papers.
@@ -68,9 +96,10 @@ export function useArxivDiscovery(activeDomain: string) {
   const selectAllPapers = () => setSelectedArxivIds(selectedOk ? selectedOk.papers.map((p) => p.arxiv_id) : [])
   const clearPapers = () => setSelectedArxivIds([])
 
-  const afterSearch = async (snapshotId: string) => {
+  const afterSearch = async (snapshotId: string, searchedDomain: string) => {
+    if (searchedDomain !== domainRef.current) return
     await loadOfflineData()
-    setSelectedSnapshotId(snapshotId)
+    if (searchedDomain === domainRef.current) setSelectedSnapshotId(snapshotId)
   }
 
   const openAccept = (cand: SynthesizedCandidate) => {

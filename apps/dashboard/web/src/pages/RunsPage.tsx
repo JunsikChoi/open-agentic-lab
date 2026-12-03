@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bot, Cpu, FlaskConical } from 'lucide-react'
+import { Bot, Cpu, FlaskConical, RefreshCw } from 'lucide-react'
 import { useLab } from '../context/LabContext'
 import { formatDateTime, roleName, stageName, statusName, t } from '../i18n'
 import type { Lang, WorkspaceRun } from '../types'
-import { Badge, DataTable, EmptyState, Panel, SegmentedControl, Surface, statusTone } from '../design-system'
+import { AlertBanner, Badge, Button, DataTable, EmptyState, Panel, SegmentedControl, Skeleton, Surface, statusTone } from '../design-system'
 import type { DataTableColumn } from '../design-system'
 
 type RunFilter = 'all' | 'analysis' | 'agent'
@@ -82,8 +82,27 @@ function runColumns(lang: Lang): DataTableColumn<WorkspaceRun>[] {
   ]
 }
 
+/** Never show "nothing recorded" while the workspace is still loading or failed to load. */
+function WorkspaceLoadState({ lang, loading, error, onRetry }: { lang: Lang; loading: boolean; error: string | null; onRetry: () => void }) {
+  if (loading && !error) return <Skeleton variant="card" lines={2} />
+  return (
+    <AlertBanner
+      tone="danger"
+      title={t(lang, '작업공간 데이터를 불러오지 못했습니다', 'Workspace data could not be loaded')}
+      action={
+        <Button size="sm" variant="outline" leftIcon={<RefreshCw className="h-3.5 w-3.5" />} onClick={onRetry}>
+          {t(lang, '다시 시도', 'Retry')}
+        </Button>
+      }
+    >
+      {error ?? t(lang, '로컬 API 응답이 없습니다.', 'The local API did not respond.')}
+    </AlertBanner>
+  )
+}
+
 export function RunsPage() {
-  const { lang, workspace, lab } = useLab()
+  const { lang, workspace, lab, loading, error, refreshAll } = useLab()
+  const retry = () => void refreshAll()
   const [filter, setFilter] = useState<RunFilter>('all')
   const runs = workspace?.runs ?? []
   const filtered = runs.filter((r) => filter === 'all' || r.kind === filter)
@@ -103,6 +122,8 @@ export function RunsPage() {
           )}
         </p>
       </header>
+
+      {workspace && error && <WorkspaceLoadState lang={lang} loading={false} error={error} onRetry={retry} />}
 
       <Panel
         title={t(lang, `실행 이력 (${filtered.length})`, `Recorded Runs (${filtered.length})`)}
@@ -125,7 +146,9 @@ export function RunsPage() {
           />
         }
       >
-        {filtered.length === 0 ? (
+        {!workspace ? (
+          <WorkspaceLoadState lang={lang} loading={loading} error={error} onRetry={retry} />
+        ) : filtered.length === 0 ? (
           <EmptyState
             icon={<Cpu className="h-5 w-5" />}
             title={t(lang, '기록된 실행 이력이 없습니다', 'No runs recorded yet')}

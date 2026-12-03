@@ -110,6 +110,8 @@ export function DiscoveryArxivTab({
 
       <AcceptChecksModal
         open={arxiv.acceptOpen && Boolean(activeCandidate)}
+        targetId={activeCandidate?.id ?? null}
+        unverifiedProposal
         onClose={arxiv.closeAccept}
         lang={lang}
         title={t(lang, '합성 연구 후보 수락 및 G1 프로젝트 개설', 'Accept Synthesized Proposal & Open G1 Study')}
@@ -119,7 +121,7 @@ export function DiscoveryArxivTab({
             {t(
               lang,
               '미검증 LLM 제안입니다. 아래 4가지 연구자 직접 확인 소견을 기록해야 G1 프로젝트가 개설됩니다.',
-              'Record your own verification across all four required checks to open a G1 project.',
+              'This is an UNVERIFIED LLM PROPOSAL. Record your own verification across all four required checks to open a G1 project.',
             )}
           </AlertBanner>
         }
@@ -130,6 +132,7 @@ export function DiscoveryArxivTab({
 
       <TriageDecisionModal
         decision={activeCandidate ? arxiv.triage : null}
+        targetId={activeCandidate?.id ?? null}
         onClose={arxiv.closeTriage}
         lang={lang}
         title={
