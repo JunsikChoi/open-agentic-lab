@@ -1,12 +1,17 @@
 import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { FolderKanban, Plus, Search } from 'lucide-react'
 import { useLab } from '../context/LabContext'
 import { actionName, domainName, formatDateTime, stageName, STAGES_LABEL, statusName, t } from '../i18n'
 import { CreateProjectModal } from '../components/CreateProjectModal'
-import { Badge, EmptyState, Panel, statusTone } from '../components/ui'
+import { Badge, Button, EmptyState, FOCUS_RING, Panel, Surface, TextInput, statusTone } from '../design-system'
 
 const STAGES = Object.keys(STAGES_LABEL)
+const FILTER_BTN = `inline-flex min-h-[var(--touch-desktop-min)] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 ods-label-md transition pointer-coarse:min-h-[var(--touch-coarse-min)] ${FOCUS_RING}`
+const filterTone = (active: boolean) =>
+  active
+    ? 'border-accent bg-intent-accent-bg text-intent-accent-fg'
+    : 'border-border-default bg-surface-2 text-fg-secondary hover:border-border-strong hover:bg-surface-subtle hover:text-fg-primary'
 
 export function ProjectsPage() {
   const { lang, workspace, refreshAll } = useLab()
@@ -39,14 +44,12 @@ export function ProjectsPage() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+        <div className="min-w-0">
+          <p className="ods-caption font-semibold tracking-wider text-accent uppercase">
             {t(lang, '연구 레지스트리', 'Research Registry')}
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            {t(lang, '연구 프로젝트', 'Research Projects')}
-          </h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          <h1 className="mt-1 ods-display-lg text-fg-primary">{t(lang, '연구 프로젝트', 'Research Projects')}</h1>
+          <p className="mt-1 max-w-3xl ods-body-md text-fg-secondary">
             {t(
               lang,
               '모든 연구 프로젝트의 현재 단계, 리비전, 승인 상태 및 다음 결정을 관리합니다.',
@@ -54,63 +57,39 @@ export function ProjectsPage() {
             )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-500"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>{t(lang, '새 프로젝트 개설', 'New Research Study')}</span>
-        </button>
+        <Button variant="primary" onClick={() => setCreateOpen(true)} leftIcon={<Plus className="h-4 w-4" />}>
+          {t(lang, '새 프로젝트 개설', 'Open Study')}
+        </Button>
       </div>
 
-      {/* Filters */}
-      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
-        <div className="relative max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t(lang, '프로젝트 제목, 질문, ID 검색…', 'Filter by title, question or ID…')}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-9 pr-3 text-xs focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-          />
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            onClick={() => setStage('')}
-            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-              selectedStage === ''
-                ? 'bg-slate-900 text-white dark:bg-blue-600'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
-            }`}
-          >
-            {t(lang, '전체', 'All')} <span className="ml-1 font-mono opacity-75">{projects.length}</span>
+      <Surface layer={1} className="space-y-3 p-3.5">
+        <TextInput
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          leftSlot={<Search aria-hidden="true" className="h-4 w-4" />}
+          aria-label={t(lang, '프로젝트 검색', 'Filter projects')}
+          placeholder={t(lang, '프로젝트 제목, 질문, ID 검색…', 'Filter by title, question or ID…')}
+          className="max-w-md"
+        />
+        <div role="group" aria-label={t(lang, '단계 필터', 'Stage filter')} className="flex flex-wrap gap-1.5">
+          <button type="button" onClick={() => setStage('')} aria-pressed={selectedStage === ''} className={`${FILTER_BTN} ${filterTone(selectedStage === '')}`}>
+            {t(lang, '전체', 'All')} <span className="font-mono tabular-nums opacity-80">{projects.length}</span>
           </button>
           {STAGES.map((stage) => {
             const count = projects.filter((p) => p.stage === stage).length
+            const active = selectedStage === stage
             return (
-              <button
-                key={stage}
-                type="button"
-                onClick={() => setStage(stage)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  selectedStage === stage
-                    ? 'bg-slate-900 text-white dark:bg-blue-600'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                <span className="mr-1 font-mono text-[10px] opacity-70">{STAGES_LABEL[stage].gate}</span>
+              <button key={stage} type="button" onClick={() => setStage(stage)} aria-pressed={active} className={`${FILTER_BTN} ${filterTone(active)}`}>
+                <span className="font-mono ods-caption opacity-80">{STAGES_LABEL[stage].gate}</span>
                 {stageName(stage, lang)}
-                <span className="ml-1 font-mono opacity-75">{count}</span>
+                <span className="font-mono tabular-nums opacity-80">{count}</span>
               </button>
             )
           })}
         </div>
-      </div>
+      </Surface>
 
-      {/* Results */}
       <Panel noPad>
         {filtered.length === 0 ? (
           <div className="p-6">
@@ -127,20 +106,16 @@ export function ProjectsPage() {
                 'Create a study with your own falsifiable question or accept a reviewed brief from Discovery.',
               )}
               action={
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(true)}
-                  className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
-                >
-                  {t(lang, '새 프로젝트 개설', 'New Study')}
-                </button>
+                <Button variant="primary" onClick={() => setCreateOpen(true)}>
+                  {t(lang, '새 프로젝트 개설', 'Create a Study')}
+                </Button>
               }
             />
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-900/60 dark:text-slate-400">
+          <div className="relative overflow-x-auto">
+            <table className="w-full border-collapse text-left ods-body-sm">
+              <thead className="bg-surface-subtle ods-caption font-semibold tracking-wider text-fg-muted uppercase">
                 <tr>
                   <th className="px-5 py-3">{t(lang, '연구 프로젝트', 'Study')}</th>
                   <th className="px-4 py-3">{t(lang, '분야', 'Domain')}</th>
@@ -151,35 +126,31 @@ export function ProjectsPage() {
                   <th className="px-5 py-3 text-right">{t(lang, '다음 행동', 'Next Action')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-border-subtle">
                 {filtered.map((p) => (
-                  <tr
-                    key={p.id}
-                    onClick={() => navigate(`/projects/${p.id}`)}
-                    className="cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                  >
-                    <td className="max-w-md px-5 py-3.5">
-                      <div className="font-semibold text-slate-900 dark:text-slate-100">{p.title}</div>
-                      <div className="mt-0.5 line-clamp-1 text-slate-500 dark:text-slate-400">{p.question}</div>
+                  <tr key={p.id} onClick={() => navigate(`/projects/${p.id}`)} className="cursor-pointer transition hover:bg-surface-subtle">
+                    <td className="max-w-md px-5 py-3">
+                      <Link
+                        to={`/projects/${p.id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className={`inline-flex min-h-[var(--touch-desktop-min)] items-center rounded ods-heading-sm text-fg-primary hover:text-accent pointer-coarse:min-h-[var(--touch-coarse-min)] ${FOCUS_RING}`}
+                      >
+                        {p.title}
+                      </Link>
+                      <div className="mt-0.5 line-clamp-1 text-fg-muted">{p.question}</div>
                     </td>
-                    <td className="px-4 py-3.5 whitespace-nowrap text-slate-600 dark:text-slate-300">
-                      {domainName(p.domain, lang)}
-                    </td>
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <Badge tone="info">
+                    <td className="px-4 py-3 whitespace-nowrap text-fg-secondary">{domainName(p.domain, lang)}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <Badge tone="neutral">
                         {STAGES_LABEL[p.stage]?.gate} · {stageName(p.stage, lang)}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3.5 whitespace-nowrap">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <Badge tone={statusTone(p.status)}>{statusName(p.status, lang)}</Badge>
                     </td>
-                    <td className="px-4 py-3.5 font-mono text-slate-500">r{p.revision}</td>
-                    <td className="px-4 py-3.5 whitespace-nowrap font-mono text-[11px] text-slate-400">
-                      {formatDateTime(p.updated_at, lang)}
-                    </td>
-                    <td className="px-5 py-3.5 text-right text-slate-700 dark:text-slate-300">
-                      {actionName(p.next_action, lang)}
-                    </td>
+                    <td className="px-4 py-3 font-mono text-fg-muted tabular-nums">r{p.revision}</td>
+                    <td className="px-4 py-3 whitespace-nowrap ods-mono-data text-fg-muted">{formatDateTime(p.updated_at, lang)}</td>
+                    <td className="px-5 py-3 text-right text-fg-secondary">{actionName(p.next_action, lang)}</td>
                   </tr>
                 ))}
               </tbody>

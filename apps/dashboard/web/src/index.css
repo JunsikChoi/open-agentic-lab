@@ -19,15 +19,11 @@
     word-break: keep-all;
   }
 
+  /* Canvas + primary ink follow ODS semantic tokens, so html.dark switches them at runtime. */
   body {
     margin: 0;
-    background-color: #f8fafc;
-    color: #0f172a;
-  }
-
-  html.dark body {
-    background-color: #090d16;
-    color: #f1f5f9;
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
   }
 
   code, pre, .font-mono {
@@ -37,12 +33,8 @@
 
   /* High-contrast accessible keyboard focus rings (WCAG 2.2 AA) */
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--border-focus);
     outline-offset: 2px;
-  }
-
-  html.dark :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-    outline-color: #60a5fa;
   }
 }
 
@@ -70,20 +62,16 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
-  border-radius: 9999px;
+  background: var(--border-strong);
+  border-radius: var(--ods-radius-full);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.55);
+  background: var(--fg-muted);
 }
 
-/* Precision instrument grid pattern for provenance graph */
+/* Precision instrument grid pattern for provenance graph (ODS --viz-grid, theme-aware). */
 .graph-canvas {
-  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.24) 1px, transparent 1px);
+  background-image: radial-gradient(circle, var(--viz-grid) 1px, transparent 1px);
   background-size: 20px 20px;
-}
-
-html.dark .graph-canvas {
-  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.14) 1px, transparent 1px);
 }
