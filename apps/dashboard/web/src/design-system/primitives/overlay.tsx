@@ -30,7 +30,7 @@ function unlockScroll() {
 }
 
 // Attribute and computed-style checks only, so the result does not depend on layout.
-function isHidden(element: HTMLElement, root: HTMLElement): boolean {
+function isHidden(element: HTMLElement, root: HTMLElement | null): boolean {
   if (getComputedStyle(element).visibility === 'hidden') return true
   for (let node: HTMLElement | null = element; node && node !== root; node = node.parentElement) {
     if (node.hidden || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true') return true
@@ -41,12 +41,26 @@ function isHidden(element: HTMLElement, root: HTMLElement): boolean {
   return false
 }
 
+// Connected, not disabled, inert or hidden. Without a `root`, every ancestor is checked.
+function isFocusable(element: HTMLElement, root: HTMLElement | null = null): boolean {
+  if (!element.isConnected || !element.matches(FOCUSABLE)) return false
+  return !element.matches(':disabled, input[type="hidden"]') && !isHidden(element, root)
+}
+
+// Positive tabindex values come first, ascending; everything else shares one rank and keeps DOM order.
+const NATURAL_RANK = Number.MAX_SAFE_INTEGER
+function tabRank(element: HTMLElement): number {
+  const value = Number.parseInt(element.getAttribute('tabindex') ?? '', 10)
+  return value > 0 ? value : NATURAL_RANK
+}
+
+// Tabbable descendants in the browser's sequential focus navigation order.
 function tabbableElements(root: HTMLElement, backwards = false): HTMLElement[] {
   const candidates = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (el) => !el.matches(':disabled, input[type="hidden"], [tabindex^="-"]') && !isHidden(el, root),
+    (el) => !el.matches('[tabindex^="-"]') && isFocusable(el, root),
   )
   // A named radio group is a single tab stop.
-  return candidates.filter((el) => {
+  const stops = candidates.filter((el) => {
     if (!(el instanceof HTMLInputElement) || el.type !== 'radio' || !el.name) return true
     const group = candidates.filter(
       (other): other is HTMLInputElement =>
@@ -54,32 +68,35 @@ function tabbableElements(root: HTMLElement, backwards = false): HTMLElement[] {
     )
     return el === (group.find((radio) => radio.checked) ?? group[backwards ? group.length - 1 : 0])
   })
+  return stops.sort((a, b) => tabRank(a) - tabRank(b))
 }
 
-function wrapTab(event: KeyboardEvent, container: HTMLElement) {
+// Focuses `preferred` if it still can take focus, else the first tabbable child, else the container.
+function focusWithin(container: HTMLElement, preferred: HTMLElement | null) {
+  const usable = preferred !== null && container.contains(preferred) && isFocusable(preferred, container)
+  const target = usable ? preferred : (tabbableElements(container)[0] ?? container)
+  target.focus()
+  if (document.activeElement !== target) container.focus()
+}
+
+// Every Tab is driven here: native order spans the whole document once positive tabindex is involved.
+function moveFocus(event: KeyboardEvent, container: HTMLElement) {
   const backwards = event.shiftKey
   const list = tabbableElements(container, backwards)
-  const first = list[0] ?? container
-  const last = list[list.length - 1] ?? container
   const current = document.activeElement
   const index = list.findIndex((el) => el === current)
   let target: HTMLElement | undefined
-  if (index === -1) {
-    // Focus is on the container, an untabbable child, or outside: pick the neighbour in DOM order.
-    const inside = current !== null && current !== container && container.contains(current)
+  if (index !== -1) {
+    target = list[(index + (backwards ? -1 : 1) + list.length) % list.length]
+  } else if (current && current !== container && container.contains(current)) {
+    // From an untabbable child, continue with its neighbour in DOM order.
+    const natural = list.filter((el) => tabRank(el) === NATURAL_RANK)
     const relation = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING
-    const ordered = backwards ? [...list].reverse() : list
-    const neighbour = inside ? ordered.find((el) => current.compareDocumentPosition(el) & relation) : undefined
-    target = neighbour ?? (backwards ? last : first)
-  } else if (backwards && index === 0) {
-    target = last
-  } else if (!backwards && index === list.length - 1) {
-    target = first
+    if (backwards) natural.reverse()
+    target = natural.find((el) => current.compareDocumentPosition(el) & relation)
   }
-  if (target) {
-    event.preventDefault()
-    target.focus()
-  }
+  event.preventDefault()
+  ;(target ?? list[backwards ? list.length - 1 : 0] ?? container).focus()
 }
 
 /**
@@ -87,11 +104,7 @@ function wrapTab(event: KeyboardEvent, container: HTMLElement) {
  * reference-counted body scroll lock and focus restoration. Pass `undefined` as
  * `onEscape` to keep the overlay open on Escape (the key is still not passed below it).
  */
-export function useFocusTrap(
-  containerRef: RefObject<HTMLElement | null>,
-  active: boolean,
-  onEscape: (() => void) | undefined,
-) {
+export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active: boolean, onEscape: (() => void) | undefined) {
   const escapeRef = useRef(onEscape)
   escapeRef.current = onEscape
 
@@ -117,7 +130,7 @@ export function useFocusTrap(
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isTop() || event.defaultPrevented || event.isComposing) return
       if (event.key === 'Tab') {
-        wrapTab(event, container)
+        moveFocus(event, container)
       } else if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -131,8 +144,7 @@ export function useFocusTrap(
         lastFocused = target
         return
       }
-      const back = lastFocused?.isConnected ? lastFocused : (tabbableElements(container)[0] ?? container)
-      back.focus()
+      focusWithin(container, lastFocused)
     }
     document.addEventListener('keydown', onKeyDown)
     document.addEventListener('focusin', onFocusIn)
@@ -141,10 +153,10 @@ export function useFocusTrap(
       lastFocused = document.activeElement as HTMLElement
     } else {
       const list = tabbableElements(container)
-      const resume = resumeRef.current && container.contains(resumeRef.current) ? resumeRef.current : undefined
+      const resume = resumeRef.current && isFocusable(resumeRef.current, container) ? resumeRef.current : null
       const preferred = list.find((el) => el.matches('[data-autofocus]'))
       const field = list.find((el) => el.matches('input, textarea, select'))
-      ;(resume ?? preferred ?? field ?? container).focus()
+      focusWithin(container, resume ?? preferred ?? field ?? container)
     }
 
     return () => {
@@ -163,14 +175,14 @@ export function useFocusTrap(
         }
         return
       }
-      if (entry.restoreTo?.isConnected) entry.restoreTo.focus()
-      else trapStack[trapStack.length - 1]?.container.focus()
+      const below = trapStack[trapStack.length - 1]
+      if (below) focusWithin(below.container, entry.restoreTo)
+      else if (entry.restoreTo && isFocusable(entry.restoreTo)) entry.restoreTo.focus()
     }
   }, [active, containerRef])
 }
 
-export const FOCUS_RING =
-  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus'
+export const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus'
 
 const BUTTON_BASE = `inline-flex min-h-[var(--touch-desktop-min)] items-center justify-center gap-2 rounded-lg border px-4 ods-label-md cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-[var(--touch-coarse-min)] ${FOCUS_RING}`
 
@@ -223,14 +235,8 @@ function OverlayShell(props: ShellProps) {
       >
         <header className="sticky top-0 flex shrink-0 items-start justify-between gap-3 border-b border-border-default bg-elevated px-5 py-4">
           <div className="min-w-0">
-            <h2 id={titleId} className="ods-title-md break-words">
-              {title}
-            </h2>
-            {subtitle && (
-              <p id={subtitleId} className="mt-1 ods-body-sm text-fg-secondary">
-                {subtitle}
-              </p>
-            )}
+            <h2 id={titleId} className="ods-title-md break-words">{title}</h2>
+            {subtitle && <p id={subtitleId} className="mt-1 ods-body-sm text-fg-secondary">{subtitle}</p>}
           </div>
           <button
             type="button"
@@ -243,11 +249,7 @@ function OverlayShell(props: ShellProps) {
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto p-5 ods-body-md">{children}</div>
-        {footer && (
-          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-default bg-surface-2 px-5 py-3">
-            {footer}
-          </footer>
-        )}
+        {footer && <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-default bg-surface-2 px-5 py-3">{footer}</footer>}
       </div>
     </div>,
     document.body,
@@ -265,11 +267,8 @@ export interface ModalProps extends OverlayProps {
 export function Modal({ open, size = 'md', ...props }: ModalProps) {
   if (!open) return null
   return (
-    <OverlayShell
-      {...props}
-      backdropClassName="items-center justify-center p-4"
-      panelClassName={`max-h-[88dvh] rounded-xl border ${MODAL_SIZE[size]}`}
-    />
+    <OverlayShell {...props} backdropClassName="items-center justify-center p-4"
+      panelClassName={`max-h-[88dvh] rounded-xl border ${MODAL_SIZE[size]}`} />
   )
 }
 
@@ -291,11 +290,13 @@ export interface ConfirmDialogProps extends SharedConfirmProps {
   /** When set, Confirm stays disabled until this checkbox is explicitly ticked. */
   requireCheckLabel?: string
   confirmLoading?: boolean
-  onConfirm: () => void
+  /** A returned promise keeps further activations out until it settles. Rejections never escape. */
+  onConfirm: () => void | Promise<unknown>
+  onError?: (error: unknown) => void
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
-  const { open, title, subtitle, children, closeLabel, onConfirm, onClose } = props
+  const { open, title, subtitle, children, closeLabel, onConfirm, onError, onClose } = props
   const { tone = 'accent', confirmLabel, cancelLabel, requireCheckLabel, confirmLoading = false } = props
   // The acknowledgement is bound to this action and this opening; it never carries over.
   const gateKey = `${title}\n${requireCheckLabel ?? ''}`
@@ -303,6 +304,22 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   if (acknowledged !== null && (!open || acknowledged !== gateKey)) setAcknowledged(null)
   const checked = acknowledged === gateKey
   const canConfirm = !confirmLoading && (!requireCheckLabel || checked)
+  // Single flight, effective before (or without) the caller raising `confirmLoading`.
+  const pendingRef = useRef<object | null>(null)
+  useEffect(() => () => void (pendingRef.current = null), [open])
+  const runConfirm = async () => {
+    if (pendingRef.current) return
+    const run = {}
+    pendingRef.current = run
+    try {
+      await onConfirm()
+    } catch (error) {
+      onError?.(error)
+    } finally {
+      // A run abandoned by close must not release a newer one.
+      if (pendingRef.current === run) pendingRef.current = null
+    }
+  }
 
   return (
     <Modal
@@ -315,10 +332,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       footer={
         <>
           <button
-            type="button"
-            data-autofocus
-            onClick={onClose}
-            disabled={confirmLoading}
+            type="button" data-autofocus onClick={onClose} disabled={confirmLoading}
             className={`${BUTTON_BASE} border-border-strong bg-surface-1 text-fg-primary hover:bg-surface-subtle`}
           >
             {cancelLabel}
@@ -327,7 +341,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
             type="button"
             // `detail > 1` drops the second click of a double click on single-use actions.
             onClick={(event) => {
-              if (canConfirm && event.detail <= 1) onConfirm()
+              // The final catch covers a throwing `onError`.
+              if (canConfirm && event.detail <= 1) void runConfirm().catch(() => {})
             }}
             disabled={!canConfirm}
             aria-busy={confirmLoading}
@@ -368,7 +383,6 @@ export type DrawerWidth = 'sm' | 'md' | 'lg'
 
 const DRAWER_BACKDROP: Record<DrawerSide, string> = { left: 'justify-start', right: 'justify-end' }
 const DRAWER_EDGE: Record<DrawerSide, string> = { left: 'border-r', right: 'border-l' }
-
 const DRAWER_WIDTH: Record<DrawerWidth, string> = { sm: 'max-w-xs', md: 'max-w-md', lg: 'max-w-2xl' }
 
 export interface DrawerProps extends OverlayProps {
@@ -379,10 +393,7 @@ export interface DrawerProps extends OverlayProps {
 export function Drawer({ open, side = 'right', width = 'md', ...props }: DrawerProps) {
   if (!open) return null
   return (
-    <OverlayShell
-      {...props}
-      backdropClassName={DRAWER_BACKDROP[side]}
-      panelClassName={`h-full ${DRAWER_EDGE[side]} ${DRAWER_WIDTH[width]}`}
-    />
+    <OverlayShell {...props} backdropClassName={DRAWER_BACKDROP[side]}
+      panelClassName={`h-full ${DRAWER_EDGE[side]} ${DRAWER_WIDTH[width]}`} />
   )
 }

@@ -1,70 +1,61 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { StrictMode, useRef, useState } from 'react'
+import { StrictMode, useRef, useState, type ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ConfirmDialog, Drawer, Modal, useFocusTrap } from '../overlay'
-import type { ModalProps } from '../overlay'
+import { ConfirmDialog, Drawer, Modal, useFocusTrap, type ConfirmDialogProps, type ModalProps } from '../overlay'
 
-afterEach(() => {
-  document.body.style.overflow = ''
-})
+afterEach(() => void (document.body.style.overflow = ''))
 
-function ModalHarness(props: Partial<ModalProps> & { onClosed?: () => void }) {
-  const { onClosed, ...rest } = props
+const button = (name: string) => screen.getByRole('button', { name })
+const backdropOf = (dialog: HTMLElement) => dialog.parentElement as HTMLElement
+
+function setup(ui: ReactElement) {
+  const user = userEvent.setup()
+  render(ui)
+  return user
+}
+
+async function tabThrough(user: ReturnType<typeof userEvent.setup>, names: string[], shift = false) {
+  for (const name of names) {
+    await user.tab({ shift })
+    expect(button(name)).toHaveFocus()
+  }
+}
+
+function ModalHarness({ onClosed, ...rest }: Partial<ModalProps> & { onClosed?: () => void }) {
   const [open, setOpen] = useState(false)
+  const close = () => (onClosed?.(), setOpen(false))
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
-        Open
-      </button>
-      <button type="button">Behind</button>
-      <Modal
-        title="Edit record"
-        subtitle="Draft only"
-        footer={<button type="button">Save</button>}
-        {...rest}
-        open={open}
-        onClose={() => {
-          onClosed?.()
-          setOpen(false)
-        }}
-      >
+      <button onClick={() => setOpen(true)}>Open</button>
+      <button>Behind</button>
+      <Modal title="Edit record" subtitle="Draft only" footer={<button>Save</button>} {...rest} open={open} onClose={close}>
         <input aria-label="Name" />
-        <button type="button" disabled>
-          Disabled
-        </button>
-        <div hidden>
-          <button type="button">Hidden</button>
-        </div>
-        <div style={{ display: 'none' }}>
-          <button type="button">Not displayed</button>
-        </div>
-        <button type="button" tabIndex={-1}>
-          Skipped
-        </button>
+        <button disabled>Disabled</button>
+        <div hidden><button>Hidden</button></div>
+        <div style={{ display: 'none' }}><button>Not displayed</button></div>
+        <button tabIndex={-1}>Skipped</button>
       </Modal>
     </>
   )
 }
 
-const button = (name: string) => screen.getByRole('button', { name })
-const backdropOf = (dialog: HTMLElement) => dialog.parentElement as HTMLElement
+async function openModal(props: Parameters<typeof ModalHarness>[0] = {}) {
+  const user = setup(<ModalHarness {...props} />)
+  await user.click(button('Open'))
+  return user
+}
 
-// The container stays mounted, so only the `active` flag drives the trap.
-function ToggleHarness() {
+function ToggleHarness() { // stays mounted: only the `active` flag drives the trap
   const ref = useRef<HTMLDivElement>(null)
   const [active, setActive] = useState(false)
   useFocusTrap(ref, active, () => setActive(false))
   return (
     <>
-      <button type="button" onClick={() => setActive(true)}>
-        Activate
-      </button>
+      <button onClick={() => setActive(true)}>Activate</button>
       <div ref={ref} tabIndex={-1}>
-        <button type="button" data-autofocus>
-          Primary
-        </button>
-        <button type="button">Secondary</button>
+        <button data-autofocus>Primary</button>
+        <button>Secondary</button>
       </div>
     </>
   )
@@ -73,19 +64,14 @@ function ToggleHarness() {
 describe('useFocusTrap', () => {
   it('follows the active flag and starts from the initial target on every activation', async () => {
     document.body.style.overflow = 'clip'
-    const user = userEvent.setup()
-    render(<ToggleHarness />)
+    const user = setup(<ToggleHarness />)
     expect(document.body.style.overflow).toBe('clip')
     for (let round = 0; round < 2; round += 1) {
       await user.click(button('Activate'))
       expect(button('Primary')).toHaveFocus()
       expect(document.body.style.overflow).toBe('hidden')
-      await user.tab()
-      expect(button('Secondary')).toHaveFocus()
-      await user.tab()
-      expect(button('Primary')).toHaveFocus()
-      await user.tab({ shift: true })
-      expect(button('Secondary')).toHaveFocus()
+      await tabThrough(user, ['Secondary', 'Primary'])
+      await tabThrough(user, ['Secondary'], true)
       await user.keyboard('{Escape}')
       expect(button('Activate')).toHaveFocus()
       expect(document.body.style.overflow).toBe('clip')
@@ -94,49 +80,22 @@ describe('useFocusTrap', () => {
 })
 
 describe('Modal', () => {
-  it('exposes a labelled, described modal dialog and focuses the first field', async () => {
-    const user = userEvent.setup()
-    render(<ModalHarness />)
-    await user.click(button('Open'))
+  it('is a labelled modal that traps focus over usable elements and restores everything on Escape', async () => {
+    document.body.style.overflow = 'scroll'
+    const user = await openModal()
     const dialog = screen.getByRole('dialog', { name: 'Edit record' })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(dialog).toHaveAccessibleDescription('Draft only')
-    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus()
-  })
-
-  it('wraps Tab and Shift+Tab over visible, enabled elements only', async () => {
-    const user = userEvent.setup()
-    render(<ModalHarness />)
-    await user.click(button('Open'))
     const input = screen.getByRole('textbox', { name: 'Name' })
-    await user.tab()
-    expect(button('Save')).toHaveFocus()
-    await user.tab()
-    expect(button('Close')).toHaveFocus()
+    expect(input).toHaveFocus()
+    await tabThrough(user, ['Save', 'Close'])
     await user.tab()
     expect(input).toHaveFocus()
-    await user.tab({ shift: true })
-    expect(button('Close')).toHaveFocus()
-    await user.tab({ shift: true })
-    expect(button('Save')).toHaveFocus()
-  })
-
-  it('keeps focus inside when it sits on the dialog itself or is moved behind it', async () => {
-    const user = userEvent.setup()
-    render(<ModalHarness />)
-    await user.click(button('Open'))
-    screen.getByRole('dialog').focus()
-    await user.tab({ shift: true })
-    expect(button('Save')).toHaveFocus()
+    await tabThrough(user, ['Close', 'Save'], true)
+    dialog.focus()
+    await tabThrough(user, ['Save'], true)
     button('Behind').focus()
     expect(button('Save')).toHaveFocus()
-  })
-
-  it('closes on Escape, restores focus and restores the previous body overflow', async () => {
-    document.body.style.overflow = 'scroll'
-    const user = userEvent.setup()
-    render(<ModalHarness />)
-    await user.click(button('Open'))
     expect(document.body.style.overflow).toBe('hidden')
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -149,10 +108,7 @@ describe('Modal', () => {
     opener.focus()
     const view = render(
       <StrictMode>
-        <Modal open title="Auto" onClose={() => {}}>
-          <input aria-label="First" />
-          <input aria-label="Second" autoFocus />
-        </Modal>
+        <Modal open title="Auto" onClose={() => {}}><input aria-label="First" /><input aria-label="Second" autoFocus /></Modal>
       </StrictMode>,
     )
     expect(screen.getByRole('textbox', { name: 'Second' })).toHaveFocus()
@@ -163,27 +119,16 @@ describe('Modal', () => {
   })
 
   it('does not move focus when it re-renders with a new onClose', () => {
-    const view = render(
-      <Modal open title="Stable" onClose={() => {}}>
-        <input aria-label="First" />
-        <input aria-label="Second" />
-      </Modal>,
-    )
+    const modal = () => <Modal open title="Stable" onClose={() => {}}><input aria-label="First" /><input aria-label="Second" /></Modal>
+    const view = render(modal())
     screen.getByRole('textbox', { name: 'Second' }).focus()
-    view.rerender(
-      <Modal open title="Stable" onClose={() => {}}>
-        <input aria-label="First" />
-        <input aria-label="Second" />
-      </Modal>,
-    )
+    view.rerender(modal())
     expect(screen.getByRole('textbox', { name: 'Second' })).toHaveFocus()
   })
 
   it('closes from the close button and the backdrop, but not from a drag that began inside', async () => {
-    const user = userEvent.setup()
     const onClosed = vi.fn()
-    render(<ModalHarness onClosed={onClosed} />)
-    await user.click(button('Open'))
+    const user = await openModal({ onClosed })
     const dialog = screen.getByRole('dialog')
     fireEvent.mouseDown(dialog)
     fireEvent.click(backdropOf(dialog))
@@ -197,10 +142,8 @@ describe('Modal', () => {
   })
 
   it('honours closeOnBackdrop={false} and closeOnEscape={false}', async () => {
-    const user = userEvent.setup()
     const onClosed = vi.fn()
-    render(<ModalHarness onClosed={onClosed} closeOnBackdrop={false} closeOnEscape={false} />)
-    await user.click(button('Open'))
+    const user = await openModal({ onClosed, closeOnBackdrop: false, closeOnEscape: false })
     await user.click(backdropOf(screen.getByRole('dialog')))
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus()
     await user.keyboard('{Escape}')
@@ -213,29 +156,28 @@ function GateHarness({ onConfirm, loading = false }: { onConfirm: () => void; lo
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
-        Evaluate
-      </button>
-      <ConfirmDialog
-        open={open}
-        tone="holdout"
-        title="Run holdout"
-        requireCheckLabel="I understand this runs once"
-        confirmLabel="Run once"
-        cancelLabel="Cancel"
-        confirmLoading={loading}
-        onConfirm={onConfirm}
-        onClose={() => setOpen(false)}
-      />
+      <button onClick={() => setOpen(true)}>Evaluate</button>
+      <ConfirmDialog open={open} tone="holdout" title="Run holdout" requireCheckLabel="I understand this runs once"
+        confirmLabel="Run once" cancelLabel="Cancel" confirmLoading={loading} onConfirm={onConfirm} onClose={() => setOpen(false)} />
     </>
   )
 }
 
+function deferred() {
+  let resolve = () => {}
+  return { promise: new Promise<void>((done) => (resolve = done)), resolve: () => resolve() }
+}
+
+function approval(onConfirm: ConfirmDialogProps['onConfirm'], extra: Partial<ConfirmDialogProps> = {}) {
+  return <ConfirmDialog open title="Export" confirmLabel="Approve" cancelLabel="Cancel" onClose={() => {}} {...extra} onConfirm={onConfirm} />
+}
+
+const approve = () => act(async () => void fireEvent.click(button('Approve'))) // `detail` 0: not a double click
+
 describe('ConfirmDialog', () => {
   it('keeps Confirm disabled until the checkbox is ticked and forgets the tick on reopen', async () => {
-    const user = userEvent.setup()
     const onConfirm = vi.fn()
-    render(<GateHarness onConfirm={onConfirm} />)
+    const user = setup(<GateHarness onConfirm={onConfirm} />)
     await user.click(button('Evaluate'))
     expect(button('Cancel')).toHaveFocus()
     expect(screen.getByText(/LOCKED HOLDOUT/)).toBeInTheDocument()
@@ -259,9 +201,8 @@ describe('ConfirmDialog', () => {
   })
 
   it('blocks confirmation and every dismissal while loading', async () => {
-    const user = userEvent.setup()
     const onConfirm = vi.fn()
-    render(<GateHarness onConfirm={onConfirm} loading />)
+    const user = setup(<GateHarness onConfirm={onConfirm} loading />)
     await user.click(button('Evaluate'))
     expect(button('Run once')).toBeDisabled()
     expect(button('Run once')).toHaveAttribute('aria-busy', 'true')
@@ -274,61 +215,90 @@ describe('ConfirmDialog', () => {
     expect(onConfirm).not.toHaveBeenCalled()
   })
 
-  it('confirms without a checkbox when no gate label is given', async () => {
-    const user = userEvent.setup()
-    const onConfirm = vi.fn()
-    render(<ConfirmDialog open title="Export" confirmLabel="Approve" cancelLabel="Cancel" onConfirm={onConfirm} onClose={() => {}} />)
+  it('runs an async onConfirm once until it settles, even without confirmLoading', async () => {
+    const run = deferred()
+    const onConfirm = vi.fn(() => run.promise)
+    const user = setup(approval(onConfirm))
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-    await user.click(button('Approve'))
+    button('Approve').focus()
+    await user.keyboard('{Enter}{Enter}')
+    await approve()
     expect(onConfirm).toHaveBeenCalledTimes(1)
+    await act(async () => run.resolve())
+    await approve()
+    expect(onConfirm).toHaveBeenCalledTimes(2)
+  })
+
+  it('contains rejections and sync throws, reports them and allows a retry', async () => {
+    const failure = new Error('write refused')
+    const fail = () => { throw failure }
+    const onConfirm = vi.fn().mockRejectedValueOnce(failure).mockImplementationOnce(fail).mockRejectedValue(failure)
+    const onError = vi.fn()
+    const view = render(approval(onConfirm, { onError }))
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await approve()
+      expect(onConfirm).toHaveBeenCalledTimes(attempt)
+      expect(onError).toHaveBeenNthCalledWith(attempt, failure)
+    }
+    // Neither a missing nor a throwing onError may leak: Vitest fails the run on unhandled rejections.
+    for (const handler of [undefined, fail]) {
+      view.rerender(approval(onConfirm, { onError: handler }))
+      await approve()
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onConfirm).toHaveBeenCalledTimes(5)
+  })
+
+  it('releases the guard on close without letting the abandoned run release the next one', async () => {
+    const first = deferred()
+    const second = deferred()
+    const onConfirm = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const view = render(approval(onConfirm))
+    await approve()
+    view.rerender(approval(onConfirm, { open: false }))
+    view.rerender(approval(onConfirm))
+    await approve()
+    expect(onConfirm).toHaveBeenCalledTimes(2)
+    await act(async () => first.resolve())
+    await approve()
+    expect(onConfirm).toHaveBeenCalledTimes(2)
+    await act(async () => second.resolve())
+    await approve()
+    expect(onConfirm).toHaveBeenCalledTimes(3)
   })
 })
 
 function DrawerHarness() {
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const discard = () => (setConfirm(false), setOpen(false))
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
-        Inspect
-      </button>
+      <button onClick={() => setOpen(true)}>Inspect</button>
       <Drawer open={open} side="left" title="Inspector" onClose={() => setOpen(false)}>
-        <button type="button" onClick={() => setConfirm(true)}>
-          Discard
-        </button>
-        <ConfirmDialog
-          open={confirm}
-          tone="danger"
-          title="Discard draft?"
-          confirmLabel="Yes"
-          cancelLabel="No"
-          onConfirm={() => {
-            setConfirm(false)
-            setOpen(false)
-          }}
-          onClose={() => setConfirm(false)}
-        />
+        <button onClick={() => setConfirm(true)}>Discard</button>
+        <ConfirmDialog open={confirm} tone="danger" title="Discard draft?" confirmLabel="Yes" cancelLabel="No"
+          onConfirm={discard} onClose={() => setConfirm(false)} />
       </Drawer>
     </>
   )
 }
 
+async function openDrawer(nested = false) {
+  const user = setup(<DrawerHarness />)
+  await user.click(button('Inspect'))
+  if (nested) await user.click(button('Discard'))
+  return user
+}
+
 describe('Drawer', () => {
   it('is a modal dialog with a focus trap that closes on Escape and backdrop', async () => {
-    const user = userEvent.setup()
-    render(<DrawerHarness />)
-    await user.click(button('Inspect'))
+    const user = await openDrawer()
     const dialog = screen.getByRole('dialog', { name: 'Inspector' })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(dialog).toHaveFocus()
-    await user.tab()
-    expect(button('Close')).toHaveFocus()
-    await user.tab()
-    expect(button('Discard')).toHaveFocus()
-    await user.tab()
-    expect(button('Close')).toHaveFocus()
-    await user.tab({ shift: true })
-    expect(button('Discard')).toHaveFocus()
+    await tabThrough(user, ['Close', 'Discard', 'Close'])
+    await tabThrough(user, ['Discard'], true)
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(button('Inspect')).toHaveFocus()
@@ -339,15 +309,11 @@ describe('Drawer', () => {
 
   it('handles a nested dialog: Escape closes only the top one and the lock persists', async () => {
     document.body.style.overflow = 'auto'
-    const user = userEvent.setup()
-    render(<DrawerHarness />)
-    await user.click(button('Inspect'))
-    await user.click(button('Discard'))
+    const user = await openDrawer(true)
     expect(button('No')).toHaveFocus()
-    await user.tab()
-    await user.tab()
-    await user.tab()
-    expect(button('No')).toHaveFocus()
+    await tabThrough(user, ['Yes'])
+    await user.tab() // the confirm's close button, whose name the drawer's shares
+    await tabThrough(user, ['No'])
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: 'Discard draft?' })).not.toBeInTheDocument()
     expect(screen.getByRole('dialog', { name: 'Inspector' })).toBeInTheDocument()
@@ -359,13 +325,76 @@ describe('Drawer', () => {
   })
 
   it('returns focus to the original opener when both layers close together', async () => {
-    const user = userEvent.setup()
-    render(<DrawerHarness />)
-    await user.click(button('Inspect'))
-    await user.click(button('Discard'))
-    await user.click(button('Yes'))
+    await (await openDrawer(true)).click(button('Yes'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(button('Inspect')).toHaveFocus()
     expect(document.body.style.overflow).toBe('')
+  })
+})
+
+const spoilers: [string, (element: HTMLElement) => void][] = [
+  ['disabled', (element) => element.setAttribute('disabled', '')],
+  ['hidden', (element) => element.setAttribute('hidden', '')],
+  ['inert', (element) => element.setAttribute('inert', '')],
+  ['not displayed', (element) => (element.style.display = 'none')],
+]
+
+function renderOverBackground(closeDisabled = false) {
+  render(
+    <>
+      <button>Behind</button>
+      <Modal open title="Recover" closeDisabled={closeDisabled} onClose={() => {}}><button>Save</button></Modal>
+    </>,
+  )
+  screen.getByText('Save').focus()
+  return screen.getByText('Save')
+}
+
+describe('focus order and recovery', () => {
+  it('walks positive tabindex ascending (ties in DOM order), then the rest, in both directions', async () => {
+    const user = setup(
+      <>
+        <button>Behind</button>
+        <Modal open title="Order" onClose={() => {}}>
+          <button>Plain</button><button tabIndex={2}>Two</button><button tabIndex={1}>One A</button>
+          <button tabIndex={0}>Zero</button><button tabIndex={1}>One B</button>
+          <span tabIndex={-1}>Note</span><button>Tail</button>
+        </Modal>
+      </>,
+    )
+    const order = ['One A', 'One B', 'Two', 'Close', 'Plain', 'Zero', 'Tail']
+    await tabThrough(user, [...order, order[0]])
+    await tabThrough(user, [...order].reverse(), true)
+    screen.getByText('Note').focus()
+    await tabThrough(user, ['Tail'])
+  })
+
+  it.each(spoilers)('never recovers stray focus onto a control that became %s', (_, spoil) => {
+    spoil(renderOverBackground())
+    screen.getByText('Behind').focus()
+    expect(button('Close')).toHaveFocus()
+  })
+
+  it('falls back to the dialog itself when nothing inside can take focus', () => {
+    renderOverBackground(true).setAttribute('disabled', '')
+    screen.getByText('Behind').focus()
+    expect(screen.getByRole('dialog')).toHaveFocus()
+  })
+
+  it.each(spoilers)('returns focus into the parent dialog when the opener became %s', async (_, spoil) => {
+    const user = await openDrawer(true)
+    spoil(screen.getByText('Discard'))
+    await user.keyboard('{Escape}')
+    expect(button('Close')).toHaveFocus()
+  })
+
+  it('does not restore focus to a top-level opener that was hidden meanwhile', () => {
+    const opener = document.body.appendChild(document.createElement('button'))
+    opener.focus()
+    const view = render(<Modal open title="Gone" onClose={() => {}} />)
+    opener.setAttribute('hidden', '')
+    view.unmount()
+    expect(opener).not.toHaveFocus()
+    opener.remove()
   })
 })
