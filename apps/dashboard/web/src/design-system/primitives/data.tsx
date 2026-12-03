@@ -208,8 +208,8 @@ export function DataTable<T>({
           {sortedRows.map((row, rowIndex) => {
             const handleRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>) => {
               if (!onRowClick) return
+              if (event.target !== event.currentTarget) return
               if (event.key !== 'Enter' && event.key !== ' ') return
-              if (isInteractiveDescendant(event.target, event.currentTarget)) return
               if (event.key === ' ') event.preventDefault()
               onRowClick(row)
             }

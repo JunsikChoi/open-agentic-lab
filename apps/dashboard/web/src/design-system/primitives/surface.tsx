@@ -299,7 +299,7 @@ export function HashChip({
         title={hash}
         aria-label={accessibleLabel}
         data-copy-state={copyState}
-        className={`inline-flex min-h-[var(--btn-height-md)] items-center gap-1.5 rounded-md border px-2.5 py-1 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${stateClasses} ${className}`}
+        className={`inline-flex min-h-[var(--touch-desktop-min)] [@media(pointer:coarse)]:min-h-[var(--touch-coarse-min)] items-center gap-1.5 rounded-md border px-2.5 py-1 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${stateClasses} ${className}`}
       >
         {label && <span className="ods-caption uppercase tracking-wider text-fg-muted">{label}</span>}
         <span className="ods-mono-data text-fg-primary">{short}</span>
@@ -359,7 +359,7 @@ export function CodeBlock({
           onClick={() => void copy()}
           aria-label={buttonText}
           data-copy-state={copyState}
-          className={`inline-flex min-h-[var(--btn-height-sm)] shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 ods-caption transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${buttonStateClasses}`}
+          className={`inline-flex min-h-[var(--touch-desktop-min)] [@media(pointer:coarse)]:min-h-[var(--touch-coarse-min)] shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 ods-caption transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus ${buttonStateClasses}`}
         >
           <CopyStatusIcon state={copyState} />
           <span>{buttonText}</span>

@@ -137,7 +137,8 @@ describe('HashChip & CodeBlock', () => {
     render(<HashChip hash={fullHash} label="SHA256" />)
     const button = screen.getByRole('button', { name: /Copy hash SHA256/i })
     expect(button).toHaveAttribute('title', fullHash)
-    expect(button.className).toContain('min-h-[var(--btn-height-md)]')
+    expect(button.className).toContain('min-h-[var(--touch-desktop-min)]')
+    expect(button.className).toContain('[@media(pointer:coarse)]:min-h-[var(--touch-coarse-min)]')
     expect(screen.getByText('0123456789ab…').className).toContain('ods-mono-data')
 
     await user.click(button)
