@@ -261,7 +261,31 @@ class FixtureTestCase(unittest.TestCase):
     def test_commented_out_portal_import_fails_closed(self) -> None:
         self.write("apps/portal/portal.css", '/* @import "./tokens.css"; */\nbody { color: var(--portal-ink) }\n')
         self.assert_violation("apps/portal/portal.css", 1, "portal-import")
+        # An @import inside a CSS string/ruleset must not satisfy the top-level import rule.
+        self.write("apps/portal/portal.css", 'body { content: \'@import "./tokens.css";\'; }\n')
+        self.assert_violation("apps/portal/portal.css", 1, "portal-import")
         self.write("apps/portal/portal.css", '/* tokens */\n@import "./tokens.css";\n')
+        self.assertEqual(self.run_lint().returncode, 0)
+
+    def test_edge_symlinks_wrong_types_commented_import_and_ipv6_loopback(self) -> None:
+        outside = self.root / "outside"
+        self.write("outside/secret.txt", "hi\n")
+        # Symlinks with excluded directory names or non-source suffixes must still fail closed.
+        (self.root / SRC / "test").symlink_to(outside, target_is_directory=True)
+        self.assert_violation(f"{SRC}/test", 1, "symlink")
+        (self.root / SRC / "test").unlink()
+        (self.root / SRC / "note.txt").symlink_to(outside / "secret.txt")
+        self.assert_violation(f"{SRC}/note.txt", 1, "symlink")
+        (self.root / SRC / "note.txt").unlink()
+        # Wrong path type for a required path (file where src directory is expected).
+        shutil.rmtree(self.root / SRC)
+        self.write(SRC.as_posix(), "not a dir\n")
+        self.assert_violation(SRC.as_posix(), 1, "missing-source")
+        (self.root / SRC).unlink()
+        self.write(f"{SRC}/index.css", '@import /* sneaky */ url("https://evil.example/x.css");\n')
+        self.assert_violation(f"{SRC}/index.css", 1, "cdn-asset")
+        # IPv6 loopback with explicit port is allowed.
+        self.write(f"{SRC}/index.css", ".ok { background: url(http://[::1]:8766/local.png); }\n")
         self.assertEqual(self.run_lint().returncode, 0)
 
     def test_in_process_api_reports_sorted_violations(self) -> None:

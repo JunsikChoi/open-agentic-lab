@@ -100,8 +100,11 @@ REMOTE_ASSET_RES = (
     re.compile(rf"<link\b[^>]*?\bhref\s*=\s*['\"]?{_REMOTE}", re.I | re.S),
     re.compile(rf"<script\b[^>]*?\bsrc\s*=\s*['\"]?{_REMOTE}", re.I | re.S),
 )
-LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
-PORTAL_IMPORT_RE = re.compile(r"@import\s+(?:url\(\s*)?['\"]\./tokens\.css['\"]")
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+PORTAL_IMPORT_RE = re.compile(
+    r"\A\s*(?:@charset\s+[^;]+;\s*|@import\s+[^;]+;\s*)*"
+    r"@import\s+(?:url\(\s*)?['\"]\./tokens\.css['\"]\s*\)?\s*;"
+)
 CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 
 
@@ -124,45 +127,63 @@ def _excluded(relative: Path) -> bool:
     )
 
 
-def walk_sources(root: Path) -> tuple[list[Path], list[Violation]]:
-    """Source files to scan plus fail-closed violations for missing paths and symlinks.
+def _symlink_ancestor(root: Path, rel: Path) -> Path | None:
+    """Return the first symlink component along ``root / rel``, or None if every segment is real."""
+    current = root
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            return current.relative_to(root)
+    return None
 
-    Symlinks are never followed or skipped silently: each one inside the scanned tree is a violation,
-    so a link cannot hide sources from (or smuggle outside files into) the governance scan.
+
+def walk_sources(root: Path) -> tuple[list[Path], list[Violation]]:
+    """Source files to scan plus fail-closed violations for missing paths, wrong types and symlinks.
+
+    Symlinks are never followed or skipped silently: each one along a required path or anywhere
+    inside the scanned tree is a violation, regardless of filename or excluded-directory name.
     """
     root = Path(root)
     files: list[Path] = []
     problems: list[Violation] = []
-    for required in REQUIRED:
+    valid_required: set[Path] = set()
+    for required, expect_dir in ((DASHBOARD_SRC, True), (DASHBOARD_HTML, False), (PORTAL_CSS, False)):
+        link = _symlink_ancestor(root, required)
+        if link is not None:
+            problems.append(Violation(link.as_posix(), 1, "symlink", "required path or ancestor is a symlink"))
+            continue
         path = root / required
-        if path.is_symlink():
-            problems.append(Violation(required.as_posix(), 1, "symlink", "required path is a symlink"))
-        elif not path.exists():
+        if not path.exists():
             problems.append(Violation(required.as_posix(), 1, "missing-source", "required path is missing"))
+        elif expect_dir and not path.is_dir():
+            problems.append(Violation(required.as_posix(), 1, "missing-source", "expected a directory"))
+        elif not expect_dir and not path.is_file():
+            problems.append(Violation(required.as_posix(), 1, "missing-source", "expected a regular file"))
+        else:
+            valid_required.add(required)
     base = root / DASHBOARD_SRC
-    if base.is_dir() and not base.is_symlink():
+    if DASHBOARD_SRC in valid_required:
         for current, dirnames, filenames in os.walk(base, followlinks=False):
             here = Path(current)
             for name in sorted(dirnames):
                 path = here / name
-                if path.is_symlink() and name not in EXCLUDED_DIRS:
+                if path.is_symlink():
                     rel = path.relative_to(root).as_posix()
                     problems.append(Violation(rel, 1, "symlink", "symlinked directory in the scanned tree"))
             dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_DIRS and not (here / d).is_symlink())
-            for name in filenames:
+            for name in sorted(filenames):
                 path = here / name
-                relative = path.relative_to(base)
-                if path.suffix not in SOURCE_SUFFIXES or _excluded(relative):
-                    continue
                 if path.is_symlink():
                     rel = path.relative_to(root).as_posix()
                     problems.append(Violation(rel, 1, "symlink", "symlinked file in the scanned tree"))
-                else:
-                    files.append(path)
+                    continue
+                relative = path.relative_to(base)
+                if path.suffix not in SOURCE_SUFFIXES or _excluded(relative):
+                    continue
+                files.append(path)
     for single in (DASHBOARD_HTML, PORTAL_CSS):
-        path = root / single
-        if path.is_file() and not path.is_symlink():
-            files.append(path)
+        if single in valid_required:
+            files.append(root / single)
     return sorted(files), problems
 
 
@@ -208,13 +229,15 @@ def scan_text(text: str, display: str) -> list[Violation]:
     for host in CDN_HOSTS:
         for match in re.finditer(re.escape(host), lowered):
             add(match.start(), "cdn-asset", f"external CDN host '{host}'; self-host assets (CSP 'self')")
-    for pattern in REMOTE_ASSET_RES:
-        for match in pattern.finditer(text):
-            url = match.group(1)
-            host = urlsplit(url if "://" in url else f"http:{url}").netloc.rsplit("@", 1)[-1]
-            host = host if host.startswith("[") else host.split(":", 1)[0]
-            if host.lower() not in LOOPBACK_HOSTS:
-                add(match.start(1), "cdn-asset", f"remote asset URL '{url}'; self-host assets (CSP 'self')")
+    # Replace /* ... */ comments with spaces (preserving newlines) so `@import /* x */ url(...)` is caught.
+    decommented = CSS_COMMENT_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    for corpus in (text, decommented):
+        for pattern in REMOTE_ASSET_RES:
+            for match in pattern.finditer(corpus):
+                url = match.group(1)
+                host = (urlsplit(url if "://" in url else f"http:{url}").hostname or "").lower()
+                if host not in LOOPBACK_HOSTS:
+                    add(match.start(1), "cdn-asset", f"remote asset URL '{url}'; self-host assets (CSP 'self')")
     return found
 
 
@@ -234,10 +257,11 @@ def check(root: Path) -> list[Violation]:
                     violations.append(Violation(display, count, "line-count", message))
 
     portal = root / PORTAL_CSS
-    if portal.is_file() and not portal.is_symlink():
-        # A commented-out import does not load the tokens: strip comments before checking.
+    if portal in files:
+        # Active top-level @import only: strip comments and require it in the CSS preamble before any `{`.
         active = CSS_COMMENT_RE.sub("", portal.read_text(encoding="utf-8"))
-        if not PORTAL_IMPORT_RE.search(active):
+        preamble = active.split("{", 1)[0]
+        if not PORTAL_IMPORT_RE.match(preamble):
             message = 'portal.css must @import "./tokens.css" (shared ODS tokens)'
             violations.append(Violation(PORTAL_CSS.as_posix(), 1, "portal-import", message))
     return sorted(set(violations))
