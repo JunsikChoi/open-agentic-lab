@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import shutil
 import importlib.util
 import subprocess
 import sys
@@ -18,6 +19,11 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "check_design_tokens.py"
 SRC = Path("apps/dashboard/web/src")
 CLEAN_PORTAL = '@import "./tokens.css";\nbody { color: var(--portal-ink); font-size: .75rem }\n'
+HTML = "apps/dashboard/web/index.html"
+CLEAN_HTML = (
+    '<!doctype html><html><head><link rel="icon" href="/favicon.svg" /></head>\n'
+    '<body class="selection:bg-intent-accent-bg"><script type="module" src="/src/main.tsx"></script></body></html>\n'
+)
 
 
 def _load_module():
@@ -64,6 +70,7 @@ class FixtureTestCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.write("apps/portal/portal.css", CLEAN_PORTAL)
+        self.write(HTML, CLEAN_HTML)
         self.write(f"{SRC}/components/Clean.tsx", 'export const A = () => <a href="#main-content" />\n')
 
     def tearDown(self) -> None:
@@ -87,7 +94,7 @@ class FixtureTestCase(unittest.TestCase):
     def test_clean_fixture_passes(self) -> None:
         result = self.run_lint()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("0 violations in 2 file(s)", result.stdout)
+        self.assertIn("0 violations in 3 file(s)", result.stdout)
 
     def test_raw_tailwind_palette_classes(self) -> None:
         rel = f"{SRC}/pages/Bad.tsx"
@@ -181,6 +188,81 @@ class FixtureTestCase(unittest.TestCase):
         self.write(f"{SRC}/vite-env.d.ts", "// #ffffff\n")
         result = self.run_lint()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_ring_offset_and_index_html_palette_classes(self) -> None:
+        rel = f"{SRC}/components/Ring.tsx"
+        self.write(rel, "const ok = 'ring-offset-2'\nconst a = 'focus:ring-offset-blue-500'\n")
+        self.assert_violation(rel, 2, "raw-palette")
+        self.write(rel, "export {}\n")
+        self.write(HTML, CLEAN_HTML.replace("selection:bg-intent-accent-bg", "selection:bg-blue-500/20"))
+        self.assert_violation(HTML, 2, "raw-palette")
+
+    def test_decimal_rem_multiline_and_jsx_font_sizes(self) -> None:
+        rel = f"{SRC}/components/Sizes.tsx"
+        self.write(rel, "\n".join([
+            "const a = 'text-[0.7rem]'",
+            "const b = 'text-[11.5px]'",
+            "const c = <p style={{ fontSize: 11 }} />",
+            "const d = { fontSize: '11px', x: 1 }",
+            'const e = { fontSize: "0.7rem" }',
+            "const ok = <p style={{ fontSize: 12, lineHeight: 1 }} className='text-[0.75rem] text-[13px]' />",
+            "const ok2 = { fontSize: '0.8rem' }",
+        ]) + "\n")
+        err = self.assert_violation(rel, 1, "small-font")
+        for line in (2, 3, 4, 5):
+            self.assertIn(f"{rel}:{line}: [small-font]", err)
+        self.assertNotIn(f"{rel}:6:", err)
+        self.assertNotIn(f"{rel}:7:", err)
+        css = f"{SRC}/index.css"
+        self.write(css, ".ok { font-size: 12px }\n.a {\n  font-size:\n    11px;\n}\n")
+        err = self.assert_violation(css, 3, "small-font")
+        self.assertNotIn(f"{css}:1:", err)
+
+    def test_arbitrary_remote_asset_hosts(self) -> None:
+        css = f"{SRC}/index.css"
+        self.write(css, "@import url('https://assets.example.org/x.css');\n"
+                        "@font-face { src: url(//fonts.example.net/a.woff2) }\n"
+                        ".ok { background: url(/img/a.png), url('data:image/png;base64,AA'), url(http://127.0.0.1:8/x) }\n"
+                        ".svg { mask: url(#fade) }\n")
+        err = self.assert_violation(css, 1, "cdn-asset")
+        self.assertIn(f"{css}:2: [cdn-asset]", err)
+        self.assertNotIn(f"{css}:3:", err)
+        self.assertNotIn(f"{css}:4:", err)
+        self.write(css, "export {}\n")
+        self.write(HTML, CLEAN_HTML.replace(
+            '<link rel="icon" href="/favicon.svg" />',
+            '<link\n  rel="stylesheet"\n  href="https://static.example.com/f.css">',
+        ).replace('src="/src/main.tsx"', 'src="//scripts.example.com/a.js"'))
+        err = self.assert_violation(HTML, 3, "cdn-asset")
+        self.assertIn(f"{HTML}:4: [cdn-asset]", err)
+
+    def test_missing_required_sources_fail_closed(self) -> None:
+        shutil.rmtree(self.root / SRC)
+        err = self.assert_violation(str(SRC.as_posix()), 1, "missing-source")
+        (self.root / HTML).unlink()
+        (self.root / "apps/portal/portal.css").unlink()
+        err = self.assert_violation(HTML, 1, "missing-source")
+        self.assertIn("apps/portal/portal.css:1: [missing-source]", err)
+
+    def test_symlinked_source_trees_fail_closed(self) -> None:
+        outside = self.root / "outside"
+        self.write("outside/Hidden.tsx", "const a = 'bg-slate-900'\n")
+        components = self.root / SRC / "components"
+        shutil.rmtree(components)
+        components.symlink_to(outside, target_is_directory=True)
+        err = self.assert_violation(f"{SRC}/components", 1, "symlink")
+        self.assertNotIn("Hidden.tsx", err)  # never followed
+        components.unlink()
+        self.write(f"{SRC}/components/Clean.tsx", "export {}\n")
+        (self.root / SRC / "pages").mkdir()
+        (self.root / SRC / "pages" / "Linked.tsx").symlink_to(outside / "Hidden.tsx")
+        self.assert_violation(f"{SRC}/pages/Linked.tsx", 1, "symlink")
+
+    def test_commented_out_portal_import_fails_closed(self) -> None:
+        self.write("apps/portal/portal.css", '/* @import "./tokens.css"; */\nbody { color: var(--portal-ink) }\n')
+        self.assert_violation("apps/portal/portal.css", 1, "portal-import")
+        self.write("apps/portal/portal.css", '/* tokens */\n@import "./tokens.css";\n')
+        self.assertEqual(self.run_lint().returncode, 0)
 
     def test_in_process_api_reports_sorted_violations(self) -> None:
         self.write(f"{SRC}/components/B.tsx", "const b = 'bg-red-500'\n")

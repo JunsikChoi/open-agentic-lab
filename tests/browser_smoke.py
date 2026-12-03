@@ -70,6 +70,7 @@ _A11Y_AUDIT_JS = """
       && Number(s.opacity) > 0 && !el.closest('[aria-hidden="true"], .sr-only, [hidden]');
   };
   const smallText = [];
+  let checked = 0;
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const node = walker.currentNode;
@@ -77,7 +78,8 @@ _A11Y_AUDIT_JS = """
     const el = node.parentElement;
     if (!text || !el || !visible(el)) continue;
     const size = parseFloat(getComputedStyle(el).fontSize);
-    if (size < 11.5) smallText.push(`${el.tagName.toLowerCase()} ${size}px "${text.slice(0, 40)}"`);
+    checked += 1;
+    if (size < 12.0) smallText.push(`${el.tagName.toLowerCase()} ${size}px "${text.slice(0, 40)}"`);
   }
   const smHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--btn-height-sm'));
   const targets = [];
@@ -89,10 +91,11 @@ _A11Y_AUDIT_JS = """
       tag: el.tagName.toLowerCase(),
       role: el.getAttribute('role') || '',
       height: Math.round(el.getBoundingClientRect().height * 10) / 10,
+      width: Math.round(el.getBoundingClientRect().width * 10) / 10,
       compact: el.tagName === 'BUTTON' && !el.getAttribute('role') && minHeight === smHeight,
     });
   }
-  return { smallText, targets, coarse: matchMedia('(pointer: coarse)').matches };
+  return { smallText, checked, targets, coarse: matchMedia('(pointer: coarse)').matches };
 }
 """
 
@@ -112,6 +115,7 @@ def _track_offline(context, external: list[str]) -> None:
 
 def _audit_targets_and_type(page, label: str, *, coarse: bool) -> None:
     report = page.evaluate(_A11Y_AUDIT_JS)
+    assert report["checked"] > 0, f"No visible text nodes were measured at {label}"
     assert not report["smallText"], f"Rendered text below 12px at {label}: {report['smallText'][:8]}"
     assert report["targets"], f"No interactive targets found at {label}"
     assert report["coarse"] is coarse, f"pointer:coarse={report['coarse']} at {label}, expected {coarse}"
@@ -124,10 +128,14 @@ def _audit_targets_and_type(page, label: str, *, coarse: bool) -> None:
             floor = 23.5
         else:
             floor = 35.5  # --touch-desktop-min 36px for primary buttons, tabs and nav links
-        if target["height"] < floor:
-            offenders.append(f"{target['tag']}[{target['role']}] {target['height']}px < {floor} {target['name']!r}")
+        # Both dimensions must clear the floor: a 10x44px sliver is not a usable target.
+        if target["height"] < floor or target["width"] < floor:
+            offenders.append(
+                f"{target['tag']}[{target['role']}] {target['width']}x{target['height']}px < {floor} {target['name']!r}"
+            )
     compact = sum(t["compact"] for t in report["targets"])
-    print(f"  a11y {label}: {len(report['targets'])} targets ({compact} compact sm), 0 sub-12px text nodes")
+    print(f"  a11y {label}: {len(report['targets'])} targets ({compact} compact sm), "
+          f"{report['checked']} text nodes all >= 12px")
     assert not offenders, f"Touch targets below the ODS floor at {label}: {offenders}"
 
 
@@ -168,14 +176,18 @@ def _a11y_offline_audit(browser, root: str, external: list[str]) -> None:
         "d => d.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), "
         "select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])').length"
     )
+    assert focusables >= 2, f"Dialog exposes only {focusables} focusable control(s)"
     page.evaluate("() => { window.__odsVisited = new Set() }")
     for step in range(focusables + 2):
         page.keyboard.press("Tab")
-        inside = dialog.evaluate("d => { window.__odsVisited.add(document.activeElement); "
-                                 "return d.contains(document.activeElement) }")
+        inside = dialog.evaluate(
+            "d => { const a = document.activeElement; if (a !== d) window.__odsVisited.add(a); "
+            "return d.contains(a) }"
+        )
         assert inside, f"Focus escaped the dialog after Tab #{step + 1}"
-    visited = page.evaluate("() => window.__odsVisited.size")
-    assert visited >= min(focusables, 2), f"Tab did not cycle through the dialog ({visited} distinct stops)"
+    # Distinct descendant controls only (the dialog container itself never counts as a stop).
+    visited = dialog.evaluate("d => [...window.__odsVisited].filter(el => el !== d && d.contains(el)).length")
+    assert visited >= 2, f"Tab did not move across the dialog's controls ({visited} distinct descendant stops)"
     page.keyboard.press("Shift+Tab")
     assert dialog.evaluate("d => d.contains(document.activeElement)"), "Focus escaped the dialog on Shift+Tab"
     page.keyboard.press("Escape")

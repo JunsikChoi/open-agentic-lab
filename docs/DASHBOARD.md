@@ -66,8 +66,16 @@ Run `python3 -m unittest tests.test_workspace tests.test_dashboard tests.test_da
 - **Tokens:** `design/tokens.json` → `scripts/build_tokens.py` generates `apps/dashboard/web/src/styles/tokens.css` (semantic `--bg-*`, `--fg-*`, `--intent-*`, `--viz-*` tokens plus Tailwind `@theme`) and `apps/portal/tokens.css` (`--portal-*`). Both files are committed. `--check` fails on drift or on any Light/Dark WCAG contrast contract below its minimum.
 - **Dashboard:** screens are composed from the 28 primitives in `apps/dashboard/web/src/design-system/`. Fonts are self-hosted under `/fonts/`, and the server CSP is `'self'`.
 - **Portal:** `apps/portal/portal.css` starts with `@import "./tokens.css";` and takes every colour, font stack, radius and spacing step from `--portal-*` tokens (Editorial Copper cover, Warm Archival Stone paper, KO/EN serif headings, `keep-all`, 44px touch targets, Light/Dark parity). `apps.portal.build` writes `tokens.css` and `portal.css` to the output directory, byte-for-byte identical to their sources.
-- **Governance lint:** `scripts/check_design_tokens.py` (stdlib only) rejects raw Tailwind palette classes, raw hex colours, sub-12px type, external CDN URLs, governed modules over 400 lines, and a portal stylesheet without the token import. Generated token/font CSS and tests are excluded. Use `--root PATH` to lint another checkout.
-- **Browser audit:** `tests/browser_smoke.py` step 10 checks in real Chromium that the skip link lands on `<main id="main-content">`, that the New Study dialog (`role="dialog"`, `aria-modal="true"`) traps Tab and Shift+Tab and returns focus to its opener on Escape, that no visible text renders below 12px on `/` and `/discover`, and that targets meet 36px on desktop (compact `size="sm"` buttons only have to meet WCAG 2.5.8's 24px; that is an open deviation from DESIGN.md §1.5, see §6) and 44px under an emulated coarse pointer at 360px. It also checks that the whole walkthrough sends no browser request outside loopback.
+- **Governance lint:** `scripts/check_design_tokens.py` (stdlib only) scans `apps/dashboard/web/src/`, `apps/dashboard/web/index.html` and `apps/portal/portal.css`. It rejects:
+  - raw Tailwind palette classes, including `ring-offset-*`;
+  - raw hex colours;
+  - type below 12px: `text-[…]` classes, multi-line CSS `font-size`/`font`, and JSX `fontSize`;
+  - known CDN hosts, and any non-loopback remote URL in CSS `url()`/`@import` or HTML `<link>`/`<script>`;
+  - governed modules over 400 lines;
+  - a portal stylesheet without an active (uncommented) token import.
+
+  It fails closed when a required path is missing or a symlink appears in the scanned tree. Generated token/font CSS and tests are excluded. Use `--root PATH` to lint another checkout.
+- **Browser audit:** `tests/browser_smoke.py` step 10 checks in real Chromium that the skip link lands on `<main id="main-content">`, that the New Study dialog (`role="dialog"`, `aria-modal="true"`) moves Tab focus across at least two of its own controls, keeps Tab and Shift+Tab inside, and returns focus to its opener on Escape, that at least one visible text node is measured and none renders below exactly 12px on `/` and `/discover`, and that targets meet 36px in both width and height on desktop (compact `size="sm"` buttons only have to meet WCAG 2.5.8's 24px; that is an open deviation from DESIGN.md §1.5, see §6) and 44px under an emulated coarse pointer at 360px. It also checks that the whole walkthrough sends no browser request outside loopback.
 - **CI:** the extra CI steps are a HumanGate proposal in `docs/ODS_CI_PATCH_PROPOSAL.md`. `harness.yaml` and `.github/workflows/**` are protected.
 
 Verify:

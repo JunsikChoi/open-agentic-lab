@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """Static ODS v1.0 design-token governance linter (Python 3.11 standard library only).
 
-Scans the React dashboard source (``apps/dashboard/web/src/``) and the public portal stylesheet
-(``apps/portal/portal.css``) for the DESIGN.md rules that can be checked without a browser:
+Scans the React dashboard source (``apps/dashboard/web/src/``), its HTML shell
+(``apps/dashboard/web/index.html``) and the public portal stylesheet (``apps/portal/portal.css``) for
+the DESIGN.md rules that can be checked without a browser:
 
-1. ``raw-palette``  — raw Tailwind palette utilities (``bg-slate-900``, ``text-white``,
-   ``dark:bg-[#0f172a]``) instead of ODS semantic tokens;
-2. ``raw-hex``      — raw hex colour literals (``#fff``, ``#B8431B``) outside generated token files;
-3. ``small-font``   — rendered font sizes below the 12px ``caption`` floor;
-4. ``cdn-asset``    — references to external CDN font/script hosts (offline sovereignty);
-5. ``line-count``   — component/page/design-system modules longer than 400 lines;
-6. ``portal-import``— ``apps/portal/portal.css`` must ``@import "./tokens.css"``.
+1. ``raw-palette``    — raw Tailwind palette utilities (``bg-slate-900``, ``ring-offset-blue-500``,
+   ``text-white``, ``dark:bg-[#0f172a]``) instead of ODS semantic tokens;
+2. ``raw-hex``        — raw hex colour literals (``#fff``, ``#B8431B``) outside generated token files;
+3. ``small-font``     — font sizes below the 12px ``caption`` floor: ``text-[11.5px]``/``text-[0.7rem]``
+   classes, (multi-line) CSS ``font-size``/``font`` declarations and JSX ``fontSize`` styles;
+4. ``cdn-asset``      — known CDN hosts and any non-loopback remote URL in CSS ``url()``/``@import``
+   or HTML ``<link href>``/``<script src>`` (offline sovereignty);
+5. ``line-count``     — component/page/design-system modules longer than 400 lines;
+6. ``portal-import``  — ``apps/portal/portal.css`` must actively ``@import "./tokens.css"``
+   (a commented-out import does not count);
+7. ``missing-source`` / ``symlink`` — fail closed when a required path is missing or when a symlink
+   appears in the scanned tree (links are never followed or silently skipped).
 
 Generated files (``styles/tokens.css``, ``styles/fonts.css``), tests (``__tests__/``, ``test/``) and
 ``vite-env.d.ts`` are excluded. Non-colour fragment identifiers such as ``#main-content``,
@@ -29,15 +35,20 @@ line on stderr), 2 on a usage error.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
+from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DASHBOARD_SRC = Path("apps/dashboard/web/src")
+DASHBOARD_HTML = Path("apps/dashboard/web/index.html")
 PORTAL_CSS = Path("apps/portal/portal.css")
-SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".css"}
+REQUIRED = (DASHBOARD_SRC, DASHBOARD_HTML, PORTAL_CSS)
+SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".css", ".html"}
 EXCLUDED_FILES = {Path("styles/tokens.css"), Path("styles/fonts.css")}
 EXCLUDED_NAMES = {"vite-env.d.ts"}
 EXCLUDED_DIRS = {"__tests__", "test", "node_modules"}
@@ -48,7 +59,10 @@ _PALETTE = (
     "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue"
     "|indigo|violet|purple|fuchsia|pink|rose"
 )
-_UTILITY = "bg|text|border|ring|fill|stroke|from|to|via|divide|outline|accent|shadow|decoration|caret|placeholder"
+_UTILITY = (
+    "ring-offset|bg|text|border|ring|fill|stroke|from|to|via|divide|outline|accent|shadow|decoration"
+    "|caret|placeholder"
+)
 # Preceded by start, whitespace, a quote, a backtick, `{` or a variant colon (`dark:`, `hover:`).
 _CLASS_START = r"(?<![\w$/.-])"
 _CLASS_END = r"(?![\w-])"
@@ -65,12 +79,13 @@ FRAGMENT_PREFIX_RE = re.compile(
     r"(?:url\(\s*['\"]?|href\s*=\s*\{?\s*['\"`]|(?:href|hash|xlink:href)\s*:\s*['\"`]"
     r"|getElementById\(\s*['\"`]|querySelector(?:All)?\(\s*['\"`])$"
 )
-SMALL_TEXT_CLASS_RE = re.compile(
-    _CLASS_START
-    + r"text-\[(?:(?:[0-9]|1[01])(?:\.\d+)?px|0?\.(?:[0-6]\d*|7[0-4]\d*)rem|0?\.(?:[0-6]\d*|7[0-4]\d*)em)\]"
-)
-FONT_DECL_RE = re.compile(r"\bfont(?:-size)?\s*:\s*([^;}]*)")
-SIZE_RE = re.compile(r"(?<![\w.-])(\d*\.?\d+)(px|rem|em)(?![\w-])")
+_NUM = r"(\d*\.?\d+)"
+SMALL_TEXT_CLASS_RE = re.compile(_CLASS_START + rf"text-\[{_NUM}(px|rem|em)\]")
+# `font-size:` / `font:` declarations may span lines; `[^;}]*` stops at the declaration end.
+FONT_DECL_RE = re.compile(r"(?<![\w-])font(?:-size)?\s*:\s*([^;{}]*)")
+SIZE_RE = re.compile(rf"(?<![\w.-]){_NUM}(px|rem|em)(?![\w-])")
+# JSX inline styles: `fontSize: 11`, `fontSize: '11px'`, `fontSize: "0.7rem"`.
+JSX_FONT_RE = re.compile(rf"\bfontSize\s*:\s*(['\"`]?){_NUM}(px|rem|em)?\1")
 CDN_HOSTS = (
     "fonts.googleapis.com",
     "fonts.gstatic.com",
@@ -78,7 +93,16 @@ CDN_HOSTS = (
     "unpkg.com",
     "cdnjs.cloudflare.com",
 )
+_REMOTE = r"((?:https?:)?//[^\s'\"()<>]+)"
+REMOTE_ASSET_RES = (
+    re.compile(rf"url\(\s*['\"]?{_REMOTE}", re.I),
+    re.compile(rf"@import\s+(?:url\(\s*)?['\"]?{_REMOTE}", re.I),
+    re.compile(rf"<link\b[^>]*?\bhref\s*=\s*['\"]?{_REMOTE}", re.I | re.S),
+    re.compile(rf"<script\b[^>]*?\bsrc\s*=\s*['\"]?{_REMOTE}", re.I | re.S),
+)
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 PORTAL_IMPORT_RE = re.compile(r"@import\s+(?:url\(\s*)?['\"]\./tokens\.css['\"]")
+CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 
 
 @dataclass(frozen=True, order=True)
@@ -100,78 +124,123 @@ def _excluded(relative: Path) -> bool:
     )
 
 
-def dashboard_files(root: Path) -> list[Path]:
+def walk_sources(root: Path) -> tuple[list[Path], list[Violation]]:
+    """Source files to scan plus fail-closed violations for missing paths and symlinks.
+
+    Symlinks are never followed or skipped silently: each one inside the scanned tree is a violation,
+    so a link cannot hide sources from (or smuggle outside files into) the governance scan.
+    """
+    root = Path(root)
+    files: list[Path] = []
+    problems: list[Violation] = []
+    for required in REQUIRED:
+        path = root / required
+        if path.is_symlink():
+            problems.append(Violation(required.as_posix(), 1, "symlink", "required path is a symlink"))
+        elif not path.exists():
+            problems.append(Violation(required.as_posix(), 1, "missing-source", "required path is missing"))
     base = root / DASHBOARD_SRC
-    if not base.is_dir():
-        return []
-    return sorted(
-        p
-        for p in base.rglob("*")
-        if p.is_file() and p.suffix in SOURCE_SUFFIXES and not _excluded(p.relative_to(base))
-    )
+    if base.is_dir() and not base.is_symlink():
+        for current, dirnames, filenames in os.walk(base, followlinks=False):
+            here = Path(current)
+            for name in sorted(dirnames):
+                path = here / name
+                if path.is_symlink() and name not in EXCLUDED_DIRS:
+                    rel = path.relative_to(root).as_posix()
+                    problems.append(Violation(rel, 1, "symlink", "symlinked directory in the scanned tree"))
+            dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_DIRS and not (here / d).is_symlink())
+            for name in filenames:
+                path = here / name
+                relative = path.relative_to(base)
+                if path.suffix not in SOURCE_SUFFIXES or _excluded(relative):
+                    continue
+                if path.is_symlink():
+                    rel = path.relative_to(root).as_posix()
+                    problems.append(Violation(rel, 1, "symlink", "symlinked file in the scanned tree"))
+                else:
+                    files.append(path)
+    for single in (DASHBOARD_HTML, PORTAL_CSS):
+        path = root / single
+        if path.is_file() and not path.is_symlink():
+            files.append(path)
+    return sorted(files), problems
 
 
-def _too_small(value: str, unit: str) -> bool:
+def dashboard_files(root: Path) -> list[Path]:
+    """Every scanned source file (dashboard src, dashboard index.html, portal.css)."""
+    return walk_sources(root)[0]
+
+
+def _too_small(value: str, unit: str | None) -> bool:
     size = float(value)
-    return size < 12 if unit == "px" else size < 0.75
+    return size < 12 if unit in (None, "", "px") else size < 0.75
 
 
 def scan_text(text: str, display: str) -> list[Violation]:
-    """Return every per-line violation of rules 1–4 in ``text``."""
+    """Return every violation of rules 1–4 in ``text`` (multi-line declarations included)."""
     found: list[Violation] = []
-    for number, line in enumerate(text.splitlines(), start=1):
-        def add(rule: str, message: str, _n: int = number) -> None:
-            found.append(Violation(display, _n, rule, message))
+    starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
 
-        # Utility classes also count in CSS (`@apply bg-slate-900`, `@apply text-[10px]`).
-        for match in RAW_PALETTE_RE.finditer(line):
-            add("raw-palette", f"raw Tailwind palette class '{match.group(0)}'; use an ODS semantic token")
-        for match in SMALL_TEXT_CLASS_RE.finditer(line):
-            add("small-font", f"font size class '{match.group(0)}' is below the 12px caption floor")
-        for match in HEX_RE.finditer(line):
-            if FRAGMENT_PREFIX_RE.search(line[: match.start()]):
-                continue
-            add("raw-hex", f"raw hex colour '{match.group(0)}'; use a var(--…) design token")
-        for decl in FONT_DECL_RE.finditer(line):
-            sizes = SIZE_RE.findall(decl.group(1))
-            # `font-size: X` uses its value; the `font:` shorthand's first length is the size.
-            if sizes and _too_small(*sizes[0]):
-                add("small-font", f"'{decl.group(0).strip()}' is below the 12px caption floor")
-        lowered = line.lower()
-        for host in CDN_HOSTS:
-            if host in lowered:
-                add("cdn-asset", f"external CDN host '{host}'; self-host assets (CSP 'self')")
+    def add(offset: int, rule: str, message: str) -> None:
+        found.append(Violation(display, bisect_right(starts, offset), rule, message))
+
+    # Utility classes also count in CSS (`@apply bg-slate-900`, `@apply text-[10px]`).
+    for match in RAW_PALETTE_RE.finditer(text):
+        add(match.start(), "raw-palette", f"raw Tailwind palette class '{match.group(0)}'; use an ODS semantic token")
+    for match in SMALL_TEXT_CLASS_RE.finditer(text):
+        if _too_small(match.group(1), match.group(2)):
+            add(match.start(), "small-font", f"font size class '{match.group(0)}' is below the 12px caption floor")
+    for match in HEX_RE.finditer(text):
+        line_start = starts[bisect_right(starts, match.start()) - 1]
+        if FRAGMENT_PREFIX_RE.search(text[line_start : match.start()]):
+            continue
+        add(match.start(), "raw-hex", f"raw hex colour '{match.group(0)}'; use a var(--…) design token")
+    for decl in FONT_DECL_RE.finditer(text):
+        sizes = SIZE_RE.findall(decl.group(1))
+        # `font-size: X` uses its value; the `font:` shorthand's first length is the size.
+        if sizes and _too_small(*sizes[0]):
+            snippet = " ".join(decl.group(0).split())
+            add(decl.start(), "small-font", f"'{snippet}' is below the 12px caption floor")
+    for match in JSX_FONT_RE.finditer(text):
+        if _too_small(match.group(2), match.group(3)):
+            add(match.start(), "small-font", f"inline '{match.group(0)}' is below the 12px caption floor")
+    lowered = text.lower()
+    for host in CDN_HOSTS:
+        for match in re.finditer(re.escape(host), lowered):
+            add(match.start(), "cdn-asset", f"external CDN host '{host}'; self-host assets (CSP 'self')")
+    for pattern in REMOTE_ASSET_RES:
+        for match in pattern.finditer(text):
+            url = match.group(1)
+            host = urlsplit(url if "://" in url else f"http:{url}").netloc.rsplit("@", 1)[-1]
+            host = host if host.startswith("[") else host.split(":", 1)[0]
+            if host.lower() not in LOOPBACK_HOSTS:
+                add(match.start(1), "cdn-asset", f"remote asset URL '{url}'; self-host assets (CSP 'self')")
     return found
 
 
 def check(root: Path) -> list[Violation]:
     root = Path(root)
-    violations: list[Violation] = []
+    files, violations = walk_sources(root)
     base = root / DASHBOARD_SRC
-    for path in dashboard_files(root):
+    for path in files:
         display = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8")
         violations += scan_text(text, display)
-        relative = path.relative_to(base)
-        if path.suffix in {".ts", ".tsx"} and relative.parts[0] in LINE_LIMIT_DIRS:
-            count = len(text.splitlines())
-            if count > LINE_LIMIT:
-                violations.append(
-                    Violation(display, count, "line-count", f"{count} lines exceeds the {LINE_LIMIT}-line limit")
-                )
+        if path.is_relative_to(base) and path.suffix in {".ts", ".tsx"}:
+            if path.relative_to(base).parts[0] in LINE_LIMIT_DIRS:
+                count = len(text.splitlines())
+                if count > LINE_LIMIT:
+                    message = f"{count} lines exceeds the {LINE_LIMIT}-line limit"
+                    violations.append(Violation(display, count, "line-count", message))
 
     portal = root / PORTAL_CSS
-    display = PORTAL_CSS.as_posix()
-    if not portal.is_file():
-        violations.append(Violation(display, 1, "portal-import", "portal stylesheet is missing"))
-    else:
-        text = portal.read_text(encoding="utf-8")
-        if not PORTAL_IMPORT_RE.search(text):
-            violations.append(
-                Violation(display, 1, "portal-import", 'portal.css must @import "./tokens.css" (shared ODS tokens)')
-            )
-        violations += scan_text(text, display)
-    return sorted(violations)
+    if portal.is_file() and not portal.is_symlink():
+        # A commented-out import does not load the tokens: strip comments before checking.
+        active = CSS_COMMENT_RE.sub("", portal.read_text(encoding="utf-8"))
+        if not PORTAL_IMPORT_RE.search(active):
+            message = 'portal.css must @import "./tokens.css" (shared ODS tokens)'
+            violations.append(Violation(PORTAL_CSS.as_posix(), 1, "portal-import", message))
+    return sorted(set(violations))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -184,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     violations = check(args.root)
     for violation in violations:
         print(violation, file=sys.stderr)
-    scanned = len(dashboard_files(args.root)) + int((args.root / PORTAL_CSS).is_file())
+    scanned = len(dashboard_files(args.root))
     if violations:
         print(f"ODS token lint: {len(violations)} violation(s) in {scanned} file(s)", file=sys.stderr)
         return 1
