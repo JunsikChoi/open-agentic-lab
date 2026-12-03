@@ -53,21 +53,25 @@
     if (!target) return;
     var idle = button.textContent;
     var timer = 0;
-    function report(ok) {
+    var seq = 0;
+    function report(ok, id) {
+      if (id !== seq) return;
       window.clearTimeout(timer);
       button.textContent = button.getAttribute(ok ? "data-copied" : "data-copy-failed-short") || idle;
       if (status) status.textContent = button.getAttribute(ok ? "data-copied" : "data-copy-failed") || "";
       timer = window.setTimeout(function () {
+        if (id !== seq) return;
         button.textContent = idle;
         if (status) status.textContent = "";
       }, 4000);
     }
     button.hidden = false;
     button.addEventListener("click", function () {
+      var id = ++seq;
       var text = target.textContent;
       var clipboard = window.navigator.clipboard;
-      if (!clipboard || typeof clipboard.writeText !== "function") { report(false); return; }
-      clipboard.writeText(text).then(function () { report(true); }, function () { report(false); });
+      if (!clipboard || typeof clipboard.writeText !== "function") { report(false, id); return; }
+      clipboard.writeText(text).then(function () { report(true, id); }, function () { report(false, id); });
     });
   }
 

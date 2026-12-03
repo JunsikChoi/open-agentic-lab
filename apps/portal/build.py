@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 from enum import Enum
 from html import escape
 from importlib.resources import files
@@ -90,7 +92,6 @@ NAV = {"index": ("연구 질문", "Research questions"), "results": ("공개 결
 REPOSITORY = "https://github.com/JunsikChoi/open-agentic-lab"
 ASSETS = ("tokens.css", "fonts.css", "portal.css", "portal.js")
 # Offline webfonts (SIL OFL 1.1) shared with the local Control Room's packaged static bundle.
-FONTS = files("apps.dashboard").joinpath("static", "fonts")
 FONT_FILES = ("LICENSE.txt", "Pretendard-Regular.subset.woff2", "Pretendard-Medium.subset.woff2",
               "Pretendard-SemiBold.subset.woff2", "Pretendard-Bold.subset.woff2",
               "JetBrainsMono-latin-wght-normal.woff2")
@@ -436,6 +437,18 @@ def _contribute(lang: Language) -> str:
     return _page(lang, "contribute", title, "contribute", body)
 
 
+def _check_no_symlink(root: object, *parts: str) -> object:
+    """Walk ``root / parts`` refusing any symlinked directory or asset file."""
+    current = root
+    if isinstance(current, Path) and current.is_symlink():
+        raise ValueError(f"Symlinked portal asset root refused: {current}")
+    for part in parts:
+        current = current.joinpath(part)
+        if isinstance(current, Path) and current.is_symlink():
+            raise ValueError(f"Symlinked portal asset refused: {current}")
+    return current
+
+
 def build(output: Path, *, results_dir: Path | None = None) -> None:
     """Write to a new directory. A previous build and unrelated files are preserved.
 
@@ -448,10 +461,13 @@ def build(output: Path, *, results_dir: Path | None = None) -> None:
     superseded_by = {m["supersedes_manifest_id"]: m["manifest_id"] for m in manifests if "supersedes_manifest_id" in m}
     known = {row["id"]: row for row in rows}
     # portal.css `@import`s the generated ODS tokens (scripts/build_tokens.py) and fonts.css; these, the
-    # optional portal.js enhancement and the offline webfonts all ship byte-for-byte.
+    # optional portal.js enhancement and the offline webfonts all ship byte-for-byte without following symlinks.
     assets = files("apps.portal")
-    pages: dict[str, str | bytes] = {name: assets.joinpath(name).read_text(encoding="utf-8") for name in ASSETS}
-    pages.update({f"fonts/{name}": FONTS.joinpath(name).read_bytes() for name in FONT_FILES})
+    pages: dict[str, str | bytes] = {
+        name: _check_no_symlink(assets, name).read_text(encoding="utf-8") for name in ASSETS
+    }
+    fonts_root = _check_no_symlink(files("apps.dashboard"), "static", "fonts")
+    pages.update({f"fonts/{name}": _check_no_symlink(fonts_root, name).read_bytes() for name in FONT_FILES})
 
     def add(name: str, content: str) -> None:
         if name in pages:
@@ -474,27 +490,22 @@ def build(output: Path, *, results_dir: Path | None = None) -> None:
         add(f"{_result_slug(manifest)}.json", canonical_manifest_json(manifest))
 
     output = Path(output)
-    output.mkdir()
-    created: list[Path] = []
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(f"Portal output path already exists: {output}")
+    stage = Path(tempfile.mkdtemp(prefix=".oal-portal-stage-", dir=output.parent))
     try:
-        (output / "fonts").mkdir()
-        created.append(output / "fonts")
+        (stage / "fonts").mkdir()
         for name, content in pages.items():
-            target = output / name
+            target = stage / name
             if isinstance(content, bytes):
                 with target.open("xb") as binary:
-                    created.append(target)
                     binary.write(content)
             else:
                 with target.open("x", encoding="utf-8", newline="\n") as file:
-                    created.append(target)
                     file.write(content)
-    except OSError:
-        for target in reversed(created):
-            if target.is_dir():
-                target.rmdir()
-            else:
-                target.unlink(missing_ok=True)
-        if not any(output.iterdir()):
-            output.rmdir()
+        if output.exists() or output.is_symlink():
+            raise FileExistsError(f"Portal output path already exists: {output}")
+        stage.rename(output)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
         raise

@@ -34,7 +34,7 @@ button { font: inherit; color: inherit; cursor: pointer }
   border-bottom: 1px solid var(--portal-border-default);
 }
 .masthead { min-height: var(--header-h); display: flex; align-items: center; gap: var(--portal-space-6) }
-.brand { display: inline-flex; align-items: center; gap: var(--portal-space-3); font: 700 1.05rem/1.2 var(--portal-font-sans); letter-spacing: -.02em; text-decoration: none; white-space: nowrap }
+.brand { min-height: 2.25rem; display: inline-flex; align-items: center; gap: var(--portal-space-3); font: 700 1.05rem/1.2 var(--portal-font-sans); letter-spacing: -.02em; text-decoration: none; white-space: nowrap }
 .mark { display: inline-flex; align-items: flex-end; justify-content: center; gap: 3px; width: 1.75rem; height: 1.75rem; padding: 5px; border-radius: var(--portal-radius-sm); background: var(--portal-accent) }
 .mark i { width: 4px; height: 40%; border-radius: 1px; background: var(--portal-on-accent) }
 .mark i:nth-child(2) { height: 70% }
@@ -241,7 +241,8 @@ dd code { display: inline-block; max-width: 100%; margin-top: var(--portal-space
   .languages a { padding-inline: 6px }
 }
 @media (pointer: coarse) {
-  .primary a, .languages a, .filters a, .copy { min-height: 2.75rem; min-width: 2.75rem; justify-content: center }
+  .brand, .primary a, .languages a, .filters a, .copy { min-height: 2.75rem; min-width: 2.75rem }
+  .primary a, .languages a, .filters a, .copy { justify-content: center }
   .theme-toggle { width: 2.75rem; height: 2.75rem }
 }
 @media (prefers-reduced-motion: reduce) {
