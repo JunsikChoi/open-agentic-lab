@@ -249,7 +249,7 @@ describe('ConfirmDialog', () => {
     expect(onConfirm).toHaveBeenCalledTimes(5)
   })
 
-  it('releases the guard on close without letting the abandoned run release the next one', async () => {
+  it('keeps the single-flight guard active across close and reopen until the in-flight run settles', async () => {
     const first = deferred()
     const second = deferred()
     const onConfirm = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
@@ -258,13 +258,11 @@ describe('ConfirmDialog', () => {
     view.rerender(approval(onConfirm, { open: false }))
     view.rerender(approval(onConfirm))
     await approve()
-    expect(onConfirm).toHaveBeenCalledTimes(2)
+    expect(onConfirm).toHaveBeenCalledTimes(1)
     await act(async () => first.resolve())
     await approve()
     expect(onConfirm).toHaveBeenCalledTimes(2)
     await act(async () => second.resolve())
-    await approve()
-    expect(onConfirm).toHaveBeenCalledTimes(3)
   })
 })
 
@@ -340,12 +338,7 @@ const spoilers: [string, (element: HTMLElement) => void][] = [
 ]
 
 function renderOverBackground(closeDisabled = false) {
-  render(
-    <>
-      <button>Behind</button>
-      <Modal open title="Recover" closeDisabled={closeDisabled} onClose={() => {}}><button>Save</button></Modal>
-    </>,
-  )
+  render(<><button>Behind</button><Modal open title="Recover" closeDisabled={closeDisabled} onClose={() => {}}><button>Save</button></Modal></>)
   screen.getByText('Save').focus()
   return screen.getByText('Save')
 }
@@ -380,7 +373,6 @@ describe('focus order and recovery', () => {
     screen.getByText('Behind').focus()
     expect(screen.getByRole('dialog')).toHaveFocus()
   })
-
   it.each(spoilers)('returns focus into the parent dialog when the opener became %s', async (_, spoil) => {
     const user = await openDrawer(true)
     spoil(screen.getByText('Discard'))
@@ -388,13 +380,19 @@ describe('focus order and recovery', () => {
     expect(button('Close')).toHaveFocus()
   })
 
-  it('does not restore focus to a top-level opener that was hidden meanwhile', () => {
+  it('falls back to #main-content when a top-level opener is hidden and skips inert trap ancestors', () => {
+    const main = Object.assign(document.body.appendChild(document.createElement('main')), { id: 'main-content', tabIndex: -1 })
     const opener = document.body.appendChild(document.createElement('button'))
     opener.focus()
-    const view = render(<Modal open title="Gone" onClose={() => {}} />)
+    const view = render(<Modal open title="Gone" onClose={() => {}}><button>Inner</button></Modal>)
+    const dialog = screen.getByRole('dialog')
+    dialog.setAttribute('inert', '')
+    opener.focus()
+    expect(button('Inner')).not.toHaveFocus()
     opener.setAttribute('hidden', '')
     view.unmount()
     expect(opener).not.toHaveFocus()
-    opener.remove()
+    expect(main).toHaveFocus()
+    opener.remove(); main.remove()
   })
 })

@@ -30,9 +30,9 @@ function unlockScroll() {
 }
 
 // Attribute and computed-style checks only, so the result does not depend on layout.
-function isHidden(element: HTMLElement, root: HTMLElement | null): boolean {
+function isHidden(element: HTMLElement): boolean {
   if (getComputedStyle(element).visibility === 'hidden') return true
-  for (let node: HTMLElement | null = element; node && node !== root; node = node.parentElement) {
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
     if (node.hidden || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true') return true
     if (getComputedStyle(node).display === 'none') return true
     const parent = node.parentElement
@@ -41,10 +41,10 @@ function isHidden(element: HTMLElement, root: HTMLElement | null): boolean {
   return false
 }
 
-// Connected, not disabled, inert or hidden. Without a `root`, every ancestor is checked.
-function isFocusable(element: HTMLElement, root: HTMLElement | null = null): boolean {
+// Connected, not disabled, inert or hidden (walks every ancestor to document root).
+function isFocusable(element: HTMLElement): boolean {
   if (!element.isConnected || !element.matches(FOCUSABLE)) return false
-  return !element.matches(':disabled, input[type="hidden"]') && !isHidden(element, root)
+  return !element.matches(':disabled, input[type="hidden"]') && !isHidden(element)
 }
 
 // Positive tabindex values come first, ascending; everything else shares one rank and keeps DOM order.
@@ -57,7 +57,7 @@ function tabRank(element: HTMLElement): number {
 // Tabbable descendants in the browser's sequential focus navigation order.
 function tabbableElements(root: HTMLElement, backwards = false): HTMLElement[] {
   const candidates = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (el) => !el.matches('[tabindex^="-"]') && isFocusable(el, root),
+    (el) => !el.matches('[tabindex^="-"]') && isFocusable(el),
   )
   // A named radio group is a single tab stop.
   const stops = candidates.filter((el) => {
@@ -73,7 +73,7 @@ function tabbableElements(root: HTMLElement, backwards = false): HTMLElement[] {
 
 // Focuses `preferred` if it still can take focus, else the first tabbable child, else the container.
 function focusWithin(container: HTMLElement, preferred: HTMLElement | null) {
-  const usable = preferred !== null && container.contains(preferred) && isFocusable(preferred, container)
+  const usable = preferred !== null && container.contains(preferred) && isFocusable(preferred)
   const target = usable ? preferred : (tabbableElements(container)[0] ?? container)
   target.focus()
   if (document.activeElement !== target) container.focus()
@@ -153,7 +153,7 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active
       lastFocused = document.activeElement as HTMLElement
     } else {
       const list = tabbableElements(container)
-      const resume = resumeRef.current && isFocusable(resumeRef.current, container) ? resumeRef.current : null
+      const resume = resumeRef.current && isFocusable(resumeRef.current) ? resumeRef.current : null
       const preferred = list.find((el) => el.matches('[data-autofocus]'))
       const field = list.find((el) => el.matches('input, textarea, select'))
       focusWithin(container, resume ?? preferred ?? field ?? container)
@@ -178,12 +178,14 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active
       const below = trapStack[trapStack.length - 1]
       if (below) focusWithin(below.container, entry.restoreTo)
       else if (entry.restoreTo && isFocusable(entry.restoreTo)) entry.restoreTo.focus()
+      else {
+        const main = document.querySelector<HTMLElement>('#main-content, main')
+        if (main && isFocusable(main)) main.focus()
+      }
     }
   }, [active, containerRef])
 }
-
 export const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus'
-
 const BUTTON_BASE = `inline-flex min-h-[var(--touch-desktop-min)] items-center justify-center gap-2 rounded-lg border px-4 ods-label-md cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-[var(--touch-coarse-min)] ${FOCUS_RING}`
 
 interface OverlayProps {
@@ -304,9 +306,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   if (acknowledged !== null && (!open || acknowledged !== gateKey)) setAcknowledged(null)
   const checked = acknowledged === gateKey
   const canConfirm = !confirmLoading && (!requireCheckLabel || checked)
-  // Single flight, effective before (or without) the caller raising `confirmLoading`.
+  // Single flight across reopens until the in-flight promise settles.
   const pendingRef = useRef<object | null>(null)
-  useEffect(() => () => void (pendingRef.current = null), [open])
   const runConfirm = async () => {
     if (pendingRef.current) return
     const run = {}
@@ -316,7 +317,6 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     } catch (error) {
       onError?.(error)
     } finally {
-      // A run abandoned by close must not release a newer one.
       if (pendingRef.current === run) pendingRef.current = null
     }
   }
