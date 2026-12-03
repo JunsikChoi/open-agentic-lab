@@ -56,7 +56,8 @@ function PaletteDialog({
   const { lang, setLang, theme, toggleTheme, workspace, refreshAll } = useLab()
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
-  const [activeIndex, setActiveIndex] = useState(0)
+  // Selection is keyed by stable item id so late candidate inserts never move the highlight.
+  const [activeId, setActiveId] = useState<string | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const baseId = useId()
@@ -83,11 +84,13 @@ function PaletteDialog({
     [projects, candidates, lang, theme, navigate, onOpenCreateProject, toggleTheme, setLang, refreshAll],
   )
   const filtered = useMemo(() => filterPaletteItems(allItems, query), [allItems, query])
-  const safeIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
-
-  useEffect(() => {
-    setActiveIndex(0)
-  }, [query])
+  const foundIndex = activeId === null ? -1 : filtered.findIndex((item) => item.id === activeId)
+  const safeIndex = foundIndex >= 0 ? foundIndex : 0
+  const moveActive = (delta: number) => {
+    if (filtered.length === 0) return
+    const next = filtered[(safeIndex + delta + filtered.length) % filtered.length]
+    setActiveId(next.id)
+  }
 
   useEffect(() => {
     const active = listRef.current?.querySelector<HTMLElement>(`[data-index="${safeIndex}"]`)
@@ -105,12 +108,10 @@ function PaletteDialog({
     if (e.nativeEvent.isComposing) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActiveIndex((i) => (filtered.length === 0 ? 0 : (Math.min(i, filtered.length - 1) + 1) % filtered.length))
+      moveActive(1)
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setActiveIndex((i) =>
-        filtered.length === 0 ? 0 : (Math.min(i, filtered.length - 1) - 1 + filtered.length) % filtered.length,
-      )
+      moveActive(-1)
     } else if (e.key === 'Enter') {
       e.preventDefault()
       execute(filtered[safeIndex])
@@ -153,7 +154,10 @@ function PaletteDialog({
             aria-autocomplete="list"
             aria-activedescendant={filtered.length > 0 ? optionId(safeIndex) : undefined}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setActiveId(null)
+            }}
             placeholder={t(
               lang,
               '프로젝트, 후보 질문, 페이지 또는 작업 검색…',
@@ -197,7 +201,7 @@ function PaletteDialog({
                     data-index={idx}
                     tabIndex={-1}
                     aria-selected={active}
-                    onMouseEnter={() => setActiveIndex(idx)}
+                    onMouseEnter={() => setActiveId(item.id)}
                     onClick={() => execute(item)}
                     className={`flex min-h-[var(--touch-desktop-min)] w-full items-center justify-between gap-3 rounded-lg px-3 py-1.5 text-left ods-body-sm transition pointer-coarse:min-h-[var(--touch-coarse-min)] ${
                       active ? 'bg-intent-accent-bg text-fg-primary' : 'text-fg-secondary hover:bg-surface-subtle'

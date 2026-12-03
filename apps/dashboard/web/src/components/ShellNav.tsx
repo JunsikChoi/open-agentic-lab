@@ -36,6 +36,15 @@ export function shellNavItems(lang: Lang, pendingReviews: number): ShellNavItem[
   ]
 }
 
+/** Decodes a URL segment, falling back to the raw text for malformed escapes such as `%ZZ`. */
+export function safeDecodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
 /** Breadcrumb trail for the current route; project detail pages resolve their title from the workspace snapshot. */
 export function shellBreadcrumb(
   pathname: string,
@@ -47,7 +56,7 @@ export function shellBreadcrumb(
   const segments = pathname.split('/').filter(Boolean)
   const [first, second] = segments
   if (first === 'projects' && second) {
-    const id = decodeURIComponent(second)
+    const id = safeDecodeSegment(second)
     const title = projects?.find((p) => p.id === id)?.title ?? id
     // Long titles truncate so the trail stays on one line inside the fixed-height header.
     const label = (

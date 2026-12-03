@@ -330,7 +330,7 @@ export function Breadcrumb({
               ) : item.to ? (
                 <Link
                   to={item.to}
-                  className="inline-flex min-h-[var(--btn-height-sm)] items-center rounded-md px-1.5 text-fg-secondary transition hover:bg-surface-subtle hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
+                  className="inline-flex min-h-[var(--touch-desktop-min)] items-center rounded-md px-1.5 text-fg-secondary pointer-coarse:min-h-[var(--touch-coarse-min)] transition hover:bg-surface-subtle hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
                 >
                   {item.label}
                 </Link>

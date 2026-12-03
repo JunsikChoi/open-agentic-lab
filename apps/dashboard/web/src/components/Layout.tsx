@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   CheckCircle2,
@@ -51,6 +51,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [editingActor, setEditingActor] = useState(false)
   const [actorDraft, setActorDraft] = useState(actor)
+  const editActorRef = useRef<HTMLButtonElement | null>(null)
+  const restoreEditFocus = useRef(false)
   const [refreshing, setRefreshing] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
 
@@ -64,6 +66,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+
+  useEffect(() => {
+    if (!editingActor && restoreEditFocus.current) {
+      restoreEditFocus.current = false
+      editActorRef.current?.focus()
+    }
+  }, [editingActor])
+
+  const stopEditingActor = () => {
+    setActorDraft(actor)
+    restoreEditFocus.current = true
+    setEditingActor(false)
+  }
+  const actorDraftValid = actorDraft.trim().length > 0
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -149,6 +165,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 </span>
                 {!editingActor && (
                   <Button
+                    ref={editActorRef}
                     variant="ghost"
                     onClick={() => {
                       setActorDraft(actor)
@@ -161,24 +178,39 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </div>
               {editingActor ? (
                 <form
-                  className="mt-1.5 flex items-center gap-1.5"
+                  className="mt-1.5 flex flex-col gap-1.5"
                   onSubmit={(e) => {
                     e.preventDefault()
-                    setActor(actorDraft)
+                    // Never submit a blank actor: LabContext would silently fall back to "investigator".
+                    if (!actorDraftValid) return
+                    setActor(actorDraft.trim())
+                    restoreEditFocus.current = true
                     setEditingActor(false)
                   }}
                 >
                   <TextInput
                     value={actorDraft}
                     onChange={(e) => setActorDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        stopEditingActor()
+                      }
+                    }}
                     maxLength={120}
                     autoFocus
+                    invalid={!actorDraftValid}
                     aria-label={t(lang, '연구자 이름', 'Investigator name')}
-                    className="min-w-0 flex-1"
                   />
-                  <Button type="submit" variant="primary" className="px-3">
-                    OK
-                  </Button>
+                  <div className="flex justify-end gap-1.5">
+                    <Button variant="ghost" className="px-3" onClick={stopEditingActor}>
+                      {t(lang, '취소', 'Cancel')}
+                    </Button>
+                    <Button type="submit" variant="primary" className="px-3" disabled={!actorDraftValid}>
+                      {t(lang, '저장', 'Save')}
+                    </Button>
+                  </div>
                 </form>
               ) : (
                 <div className="mt-1 flex min-w-0 items-center gap-1.5">

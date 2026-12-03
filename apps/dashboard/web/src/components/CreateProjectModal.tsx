@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { createProject } from '../api'
 import { useLab } from '../context/LabContext'
 import { domainName, t } from '../i18n'
@@ -36,6 +36,20 @@ export function CreateProjectModal({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
 
   const domains = lab?.domains ?? FALLBACK_DOMAINS
+  const defaultDomain = domains.includes('hydrology') ? 'hydrology' : (domains[0] ?? 'hydrology')
+
+  const resetForm = () => {
+    setTitle('')
+    setQuestion('')
+    setDomain(defaultDomain)
+    setErr(null)
+    setFieldErrors({})
+  }
+
+  // A cancelled or completed draft never leaks into the next opening.
+  useEffect(() => {
+    if (!open) resetForm()
+  }, [open])
   const customIds = new Set((lab?.domain_registry?.custom ?? []).map((d) => d.id))
   const domainOptions = domains.map((d) => ({
     value: d,
@@ -67,9 +81,7 @@ export function CreateProjectModal({
         actor,
       })
       notify('success', t(lang, '새 연구 프로젝트가 생성되었습니다.', 'New research study created.'))
-      setTitle('')
-      setQuestion('')
-      setFieldErrors({})
+      resetForm()
       onCreated(created.id)
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : null

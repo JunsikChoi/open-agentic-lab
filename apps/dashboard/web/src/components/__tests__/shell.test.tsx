@@ -2,14 +2,16 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createProject, fetchDiscovery } from '../../api'
+import { useState } from 'react'
+import { createProject, fetchActivity, fetchDiscovery } from '../../api'
+import { ActivityPage } from '../../pages/ActivityPage'
 import { useLab } from '../../context/LabContext'
 import type { EnrichedCandidate } from '../../types'
 import { CreateProjectModal } from '../CreateProjectModal'
 import { Layout, SIDEBAR_STORAGE_KEY } from '../Layout'
 
 vi.mock('../../context/LabContext', () => ({ useLab: vi.fn() }))
-vi.mock('../../api', () => ({ fetchDiscovery: vi.fn(), createProject: vi.fn() }))
+vi.mock('../../api', () => ({ fetchDiscovery: vi.fn(), createProject: vi.fn(), fetchActivity: vi.fn() }))
 
 const project = {
   id: 'proj-basin',
@@ -282,5 +284,117 @@ describe('CreateProjectModal', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Create Study' }))
     expect(await within(dialog).findByText('Domain not permitted')).toBeInTheDocument()
     expect(onCreated).not.toHaveBeenCalled()
+  })
+})
+
+describe('Red-team regressions', () => {
+  const selected = (palette: HTMLElement) => within(palette).getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')
+
+  it('keeps the highlighted palette item when candidates load ahead of it', async () => {
+    const pending = deferred<{ items: EnrichedCandidate[]; nextCursor: string | null }>()
+    vi.mocked(fetchDiscovery).mockReturnValue(pending.promise)
+    const { user } = renderShell()
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const palette = screen.getByRole('dialog', { name: 'Quick Search & Command Palette' })
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    expect(selected(palette)).toHaveTextContent('Discovery & Candidate Triage')
+    await act(async () => {
+      pending.resolve({ items: [candidate], nextCursor: null })
+      await pending.promise
+    })
+    expect(within(palette).getByText('Snowmelt timing shift')).toBeInTheDocument()
+    expect(selected(palette)).toHaveTextContent('Discovery & Candidate Triage')
+    await user.keyboard('{Enter}')
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/discover$/)
+  })
+
+  it('renders a malformed project URL without crashing the breadcrumb', () => {
+    renderShell('/projects/%ZZ')
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(crumbs).getByText('%ZZ').closest('[aria-current]')).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('gives breadcrumb links the desktop and coarse touch-target minimums', () => {
+    renderShell('/activity')
+    const link = within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', { name: 'Workspace' })
+    expect(link.className).toContain('min-h-[var(--touch-desktop-min)]')
+    expect(link.className).toContain('pointer-coarse:min-h-[var(--touch-coarse-min)]')
+  })
+
+  it('resets the create-study draft, domain and errors after cancel', async () => {
+    function Harness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <MemoryRouter>
+          <button onClick={() => setOpen(true)}>Reopen</button>
+          <CreateProjectModal open={open} onClose={() => setOpen(false)} onCreated={vi.fn()} />
+        </MemoryRouter>
+      )
+    }
+    const user = userEvent.setup()
+    render(<Harness />)
+    let dialog = screen.getByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Create Study' }))
+    expect(within(dialog).getByText('Enter a project title.')).toBeInTheDocument()
+    await user.type(dialog.querySelector('input') as HTMLInputElement, 'Abandoned draft')
+    await user.selectOptions(dialog.querySelector('select') as HTMLSelectElement, 'world_models')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Reopen' }))
+    dialog = screen.getByRole('dialog')
+    expect(dialog.querySelector('input')).toHaveValue('')
+    expect(dialog.querySelector('textarea')).toHaveValue('')
+    expect(dialog.querySelector('select')).toHaveValue('hydrology')
+    expect(within(dialog).queryByText('Enter a project title.')).not.toBeInTheDocument()
+  })
+
+  it('cancels actor editing with Escape and never submits a blank actor', async () => {
+    const setActor = vi.fn()
+    vi.mocked(useLab).mockReturnValue(labValue({ setActor }) as unknown as ReturnType<typeof useLab>)
+    const { user } = renderShell()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const field = screen.getByRole('textbox', { name: 'Investigator name' })
+    await user.clear(field)
+    await user.type(field, '   ')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await user.keyboard('{Enter}')
+    expect(setActor).not.toHaveBeenCalled()
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox', { name: 'Investigator name' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveFocus()
+    expect(setActor).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByRole('textbox', { name: 'Investigator name' })).toHaveValue('local-tester')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const again = screen.getByRole('textbox', { name: 'Investigator name' })
+    await user.clear(again)
+    await user.type(again, ' alice ')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(setActor).toHaveBeenCalledWith('alice')
+  })
+
+  it('shows audit-log load failures with Retry and labels the 120-event window truthfully', async () => {
+    vi.mocked(fetchActivity).mockRejectedValueOnce(new Error('journal offline'))
+    const events = Array.from({ length: 120 }, (_, i) => ({
+      id: `ev-${i}`, created_at: '2026-01-01T00:00:00Z', project_id: 'p', project_title: `Study ${i}`, domain: 'hydrology',
+      revision: 1, label: 'Created', evidence_class: null, stage: null, actor: 'op', sha256: 'a'.repeat(64),
+    }))
+    vi.mocked(fetchActivity).mockResolvedValue({ items: events } as unknown as Awaited<ReturnType<typeof fetchActivity>>)
+    const user = userEvent.setup()
+    render(<MemoryRouter><ActivityPage /></MemoryRouter>)
+
+    expect(await screen.findByText('Could not load the audit log')).toBeInTheDocument()
+    expect(screen.getByText(/journal offline/)).toBeInTheDocument()
+    expect(screen.queryByText('No audit events recorded yet')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Showing the latest 120 events only')).toBeInTheDocument()
+    expect(screen.getByText(/Older journal records may exist beyond this window/)).toBeInTheDocument()
+    expect(screen.getByText(/up to the latest 120 events/)).toBeInTheDocument()
+    expect(fetchActivity).toHaveBeenCalledWith(120)
   })
 })

@@ -1,23 +1,42 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Activity } from 'lucide-react'
+import { Activity, RefreshCw } from 'lucide-react'
 import { fetchActivity } from '../api'
 import { useLab } from '../context/LabContext'
 import { domainName, formatDateTime, stageName, t } from '../i18n'
 import type { ActivityEvent } from '../types'
-import { Badge, EmptyState, FOCUS_RING, HashChip, Panel, Skeleton, statusTone } from '../design-system'
+import { AlertBanner, Badge, Button, EmptyState, FOCUS_RING, HashChip, Panel, Skeleton, statusTone } from '../design-system'
+
+/** The feed is a bounded recent window, not the whole journal. */
+export const ACTIVITY_WINDOW = 120
 
 export function ActivityPage() {
-  const { lang, notify } = useLab()
+  const { lang } = useLab()
   const [events, setEvents] = useState<ActivityEvent[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    fetchActivity(120)
-      .then((res) => setEvents(res.items))
-      .catch((err: unknown) => notify('error', err instanceof Error ? err.message : 'Failed to load audit log'))
-      .finally(() => setLoading(false))
-  }, [notify])
+    let cancelled = false
+    setLoading(true)
+    setLoadError(null)
+    fetchActivity(ACTIVITY_WINDOW)
+      .then((res) => {
+        if (!cancelled) setEvents(res.items)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : 'Failed to load audit log')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [attempt])
+
+  const windowFull = events.length >= ACTIVITY_WINDOW
 
   return (
     <div className="space-y-5">
@@ -29,16 +48,44 @@ export function ActivityPage() {
         <p className="mt-1 max-w-3xl ods-body-md text-fg-secondary">
           {t(
             lang,
-            'SQLite 트리거로 수정과 삭제가 차단된 전체 프로젝트의 모든 기록을 최신순으로 열람합니다.',
-            'Chronological, tamper-evident stream of every project record protected by immutable SQLite triggers.',
+            `SQLite 트리거로 수정과 삭제가 차단된 저널에서 최근 이벤트 최대 ${ACTIVITY_WINDOW}건을 최신순으로 보여줍니다.`,
+            `Newest-first view of up to the latest ${ACTIVITY_WINDOW} events from the journal protected by immutable SQLite triggers.`,
           )}
         </p>
       </div>
 
-      <Panel noPad>
+      {!loading && !loadError && windowFull && (
+        <AlertBanner tone="info" title={t(lang, `최근 ${ACTIVITY_WINDOW}건만 표시`, `Showing the latest ${ACTIVITY_WINDOW} events only`)}>
+          {t(
+            lang,
+            `이 목록은 최근 ${ACTIVITY_WINDOW}건 범위입니다. 그보다 오래된 저널 기록이 더 있을 수 있으며, 여기에 표시되지 않습니다.`,
+            `This list is capped at the most recent ${ACTIVITY_WINDOW} events. Older journal records may exist beyond this window and are not shown here.`,
+          )}
+        </AlertBanner>
+      )}
+
+      <Panel
+        noPad
+        title={!loading && !loadError ? t(lang, `최근 이벤트 ${events.length}건`, `${events.length} recent event${events.length === 1 ? '' : 's'}`) : undefined}
+      >
         {loading ? (
           <div className="p-5" aria-busy="true">
             <Skeleton variant="bar" lines={6} />
+          </div>
+        ) : loadError ? (
+          <div className="p-5">
+            <AlertBanner
+              tone="danger"
+              title={t(lang, '감사 로그를 불러오지 못했습니다', 'Could not load the audit log')}
+              action={
+                <Button variant="secondary" leftIcon={<RefreshCw className="h-4 w-4" />} onClick={() => setAttempt((n) => n + 1)}>
+                  {t(lang, '다시 시도', 'Retry')}
+                </Button>
+              }
+            >
+              {t(lang, '기록이 없다는 뜻이 아닙니다. ', 'This does not mean the journal is empty. ')}
+              {loadError}
+            </AlertBanner>
           </div>
         ) : events.length === 0 ? (
           <div className="p-6">
