@@ -173,6 +173,10 @@ def _validate_scalars(resolved: dict) -> None:
 
     for section in ("primitive", "semantic", "component"):
         walk(resolved[section], section)
+    for key in ("name", "version"):  # emitted into the generated CSS header comment
+        value = resolved.get(key, "")
+        if not isinstance(value, str) or UNSAFE_VALUE_RE.search(value):
+            raise TokenError(f"unsafe or non-string top-level '{key}': {value!r}")
 
 
 # ----------------------------------------------------------------------------- contrast

@@ -25,37 +25,16 @@ function declaredVars(source: string): Set<string> {
   return new Set(Array.from(source.matchAll(/(--[a-z0-9-]+)\s*:/g), (m) => m[1]))
 }
 
-const SEMANTIC = [
-  '--bg-canvas',
-  '--bg-surface-1',
-  '--bg-surface-2',
-  '--bg-surface-subtle',
-  '--bg-elevated',
-  '--bg-scrim',
-  '--fg-primary',
-  '--fg-secondary',
-  '--fg-muted',
-  '--fg-disabled',
-  '--fg-on-accent',
-  '--border-subtle',
-  '--border-default',
-  '--border-strong',
-  '--border-focus',
-  '--intent-accent-solid',
-  '--intent-accent-solid-hover',
-  ...['accent', 'verified', 'info', 'attention', 'danger', 'agent', 'demo', 'holdout'].flatMap((intent) => [
-    `--intent-${intent}-bg`,
-    `--intent-${intent}-fg`,
-    `--intent-${intent}-border`,
-  ]),
-  '--shadow-card',
-  '--shadow-popover',
-  '--shadow-modal',
-  ...Array.from({ length: 8 }, (_, i) => `--viz-series-${i + 1}`),
-  '--viz-grid',
-  '--viz-axis',
-  '--viz-baseline',
-]
+// Expected names are derived from the source of truth, not hand-maintained.
+const tokens = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../../../../../../design/tokens.json', import.meta.url)), 'utf8'),
+) as { semantic: Record<'light' | 'dark', Record<string, string>> }
+
+function semanticNames(mode: 'light' | 'dark'): string[] {
+  return Object.keys(tokens.semantic[mode])
+    .filter((key) => !key.startsWith('portal-'))
+    .map((key) => `--${key}`)
+}
 
 describe('generated tokens.css', () => {
   const root = block(css, ':root {')
@@ -69,9 +48,14 @@ describe('generated tokens.css', () => {
   it('declares every semantic variable in both light and dark modes', () => {
     const lightVars = declaredVars(root)
     const darkVars = declaredVars(dark)
-    for (const name of SEMANTIC) {
+    expect(semanticNames('light').length).toBeGreaterThan(60)
+    expect(semanticNames('dark')).toEqual(semanticNames('light'))
+    for (const name of semanticNames('light')) {
       expect(lightVars, `light ${name}`).toContain(name)
       expect(darkVars, `dark ${name}`).toContain(name)
+    }
+    for (const name of ['--bg-surface-1', '--fg-on-accent', '--intent-demo-solid', '--viz-series-8']) {
+      expect(lightVars).toContain(name)
     }
   })
 

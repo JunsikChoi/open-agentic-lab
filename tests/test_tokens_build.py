@@ -100,6 +100,13 @@ class ReferenceResolutionTests(TokenBuildTestCase):
         self.assertEqual(code, 2)
         self.assertIn("unsafe characters", err)
 
+    def test_unsafe_header_metadata_is_rejected(self) -> None:
+        doc = _repo_tokens()
+        doc["version"] = "1.0 */ html::after /*"
+        code, _, err = self.run_build(self.write_tokens(doc), self.tmp, check=False)
+        self.assertEqual(code, 2)
+        self.assertIn("top-level 'version'", err)
+
     def test_mismatched_light_and_dark_sets_are_rejected(self) -> None:
         doc = _repo_tokens()
         del doc["semantic"]["dark"]["viz-grid"]
