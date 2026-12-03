@@ -150,6 +150,17 @@ class ContrastTests(TokenBuildTestCase):
         self.assertEqual(code, 2)
         self.assertIn("unknown token 'fg-ghost'", err)
 
+    def test_invalid_contrast_thresholds_are_refused(self) -> None:
+        for bad in (False, True, 0, 0.5, -4.5, 21.5, "4.5", None):
+            with self.subTest(min_ratio=bad):
+                doc = _repo_tokens()
+                doc["semantic"]["light"]["fg-primary"] = doc["semantic"]["light"]["bg-canvas"]
+                doc["contrast_contracts"][0]["min_ratio"] = bad
+                code, _, err = self.run_build(self.write_tokens(doc), self.tmp, check=False)
+                self.assertEqual(code, 2, err)
+                self.assertIn("min_ratio", err)
+                self.assertFalse((self.tmp / bt.DASHBOARD_CSS).exists())
+
 
 class GenerationAndCheckTests(TokenBuildTestCase):
     def test_output_is_deterministic(self) -> None:
@@ -176,6 +187,16 @@ class GenerationAndCheckTests(TokenBuildTestCase):
         self.assertEqual(code, 1)
         self.assertIn("DRIFT apps/portal/tokens.css", err)
         self.assertNotIn("DRIFT apps/dashboard", err)
+
+    def test_crlf_line_endings_do_not_cause_false_drift(self) -> None:
+        tokens_path = self.write_tokens(_repo_tokens())
+        self.assertEqual(self.run_build(tokens_path, self.tmp, check=False)[0], 0)
+        for rel in (bt.DASHBOARD_CSS, bt.PORTAL_CSS):
+            target = self.tmp / rel
+            target.write_bytes(target.read_bytes().replace(b"\n", b"\r\n"))
+        code, out, err = self.run_build(tokens_path, self.tmp, check=True)
+        self.assertEqual(code, 0, err)
+        self.assertIn("up to date", out)
 
     def test_token_change_is_reported_as_drift(self) -> None:
         doc = _repo_tokens()

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from dataclasses import dataclass
@@ -208,10 +209,24 @@ def check_contrast(tokens: dict) -> list[ContrastResult]:
         raise TokenError("contrast_contracts must be a non-empty list")
     results: list[ContrastResult] = []
     for contract in contracts:
+        if not isinstance(contract, dict):
+            raise TokenError(f"malformed contrast contract: {contract!r}")
         try:
-            fg, bg, min_ratio = contract["fg"], contract["bg"], float(contract["min_ratio"])
-        except (KeyError, TypeError, ValueError) as exc:
+            fg, bg, raw_min = contract["fg"], contract["bg"], contract["min_ratio"]
+        except KeyError as exc:
             raise TokenError(f"malformed contrast contract: {contract!r}") from exc
+        if not isinstance(fg, str) or not isinstance(bg, str):
+            raise TokenError(f"malformed contrast contract: {contract!r}")
+        if (
+            isinstance(raw_min, bool)
+            or not isinstance(raw_min, (int, float))
+            or not math.isfinite(raw_min)
+            or not 1.0 <= float(raw_min) <= 21.0
+        ):
+            raise TokenError(
+                f"contrast contract min_ratio must be a finite number between 1.0 and 21.0, got {raw_min!r}"
+            )
+        min_ratio = float(raw_min)
         for mode in MODES:
             palette = tokens["semantic"][mode]
             for name in (fg, bg):
@@ -401,7 +416,7 @@ def build(tokens_path: Path, root: Path, check: bool, stream=sys.stdout, err=sys
         drift = []
         for rel, content in outputs.items():
             target = root / rel
-            if not target.is_file() or target.read_bytes() != content.encode("utf-8"):
+            if not target.is_file() or target.read_bytes().replace(b"\r\n", b"\n") != content.encode("utf-8"):
                 drift.append(rel.as_posix())
         if drift:
             print("build_tokens: generated CSS is out of date (run python3 scripts/build_tokens.py):", file=err)
