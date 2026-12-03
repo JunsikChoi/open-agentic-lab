@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react'
-import { AlertTriangle, Check, Copy, Download, FileJson, ShieldAlert } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { Download, FileJson, ShieldAlert } from 'lucide-react'
 import { buildPublicManifestPreview } from '../api'
 import { useLab } from '../context/LabContext'
 import { t } from '../i18n'
 import type { ProjectWorkbench, PublicManifestPreviewResult } from '../types'
-import { HashChip, Modal } from './ui'
+import { AlertBanner, Button, CodeBlock, FormField, HashChip, Modal, TextArea, TextInput } from '../design-system'
 
 function slugifyManifestId(title: string, projectId: string): string {
   const base = title
@@ -35,13 +36,11 @@ export function PublicManifestModal({
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [preview, setPreview] = useState<PublicManifestPreviewResult | null>(null)
-  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     if (!open) return
     setErr(null)
     setPreview(null)
-    setCopied(false)
     setManifestId(slugifyManifestId(wb.project.title, wb.project.id))
     setTitle(wb.project.title)
     setRightsStatement('')
@@ -54,7 +53,7 @@ export function PublicManifestModal({
     setQuestion(wb.project.question)
   }, [open, wb.project.id, wb.project.title, wb.project.domain, wb.project.question, wb.project.origin])
 
-  const handleGenerate = async (e: React.FormEvent) => {
+  const handleGenerate = async (e: FormEvent) => {
     e.preventDefault()
     setErr(null)
     setPreview(null)
@@ -78,13 +77,6 @@ export function PublicManifestModal({
     }
   }
 
-  const handleCopy = async () => {
-    if (!preview) return
-    await navigator.clipboard?.writeText(preview.canonical_json)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1800)
-  }
-
   const handleDownload = () => {
     if (!preview) return
     const blob = new Blob([preview.canonical_json], { type: 'application/json;charset=utf-8' })
@@ -98,25 +90,27 @@ export function PublicManifestModal({
     URL.revokeObjectURL(url)
   }
 
+
   return (
     <Modal
       open={open}
       onClose={onClose}
+      size="lg"
+      closeLabel={t(lang, '닫기', 'Close')}
       title={t(lang, '공개 결과 명세 미리보기 (Portal P1)', 'Prepare Public Result Manifest Preview (Portal P1)')}
       subtitle={t(
         lang,
         '로컬 미리보기 전용입니다. 어떠한 데이터도 자동 출판되거나 외부 전송되지 않습니다.',
         'Local preview only. Nothing is published or transmitted externally.',
       )}
-      maxWidth="max-w-2xl"
     >
       <div className="space-y-4">
         <div
           role="note"
-          className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50/85 p-3.5 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/45 dark:text-amber-100"
+          className="flex items-start gap-2.5 rounded-xl border border-intent-attention-border bg-intent-attention-bg p-3.5 ods-body-sm text-intent-attention-fg"
         >
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-          <div className="leading-5">
+          <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0">
             <strong>{t(lang, '자동 출판 금지 고지:', 'Local Preview Only — Not Published:')}</strong>{' '}
             {t(
               lang,
@@ -126,91 +120,37 @@ export function PublicManifestModal({
           </div>
         </div>
 
-        <form onSubmit={handleGenerate} className="space-y-3.5">
-          {err && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
-            >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="min-w-0 break-words">{err}</span>
-            </div>
-          )}
+        <form onSubmit={handleGenerate} className="space-y-4">
+          {err && <AlertBanner tone="danger">{err}</AlertBanner>}
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="pm-id" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {t(lang, '명세 슬러그 ID (manifest_id, 필수)', 'Manifest Slug ID (Required)')}
-              </label>
-              <input
-                id="pm-id"
-                required
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField required label={t(lang, '명세 슬러그 ID (manifest_id, 필수)', 'Manifest Slug ID (Required)')}>
+              <TextInput
                 pattern="[a-z][a-z0-9-]{0,63}"
                 value={manifestId}
                 onChange={(e) => setManifestId(e.target.value)}
                 placeholder="camels-kr-han-2026"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
+                className="ods-mono-data"
               />
-            </div>
-
-            <div>
-              <label htmlFor="pm-domain" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {t(lang, '공개 분야 (domain)', 'Public Domain')}
-              </label>
-              <input
-                id="pm-domain"
-                value={domain}
-                onChange={(e) => setDomain(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label htmlFor="pm-title" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {t(lang, '공개 제목 (title, 필수)', 'Public Title (Required)')}
-              </label>
-              <input
-                id="pm-title"
-                required
-                maxLength={300}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="pm-cand" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {t(lang, '연결 카탈로그 후보 ID (선택)', 'Catalogue Candidate ID (Optional)')}
-              </label>
-              <input
-                id="pm-cand"
-                value={candidateId}
-                onChange={(e) => setCandidateId(e.target.value)}
-                placeholder="optional slug"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="pm-question" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {t(lang, '공개 연구 질문 (선택)', 'Public Research Question (Optional)')}
-              </label>
-              <input
-                id="pm-question"
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label htmlFor="pm-rights" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {t(lang, '사용권 및 공개 적법성 진술 (rights_statement, 필수)', 'Rights Statement (Required)')}
-              </label>
-              <textarea
-                id="pm-rights"
-                required
+            </FormField>
+            <FormField label={t(lang, '공개 분야 (domain)', 'Public Domain')}>
+              <TextInput value={domain} onChange={(e) => setDomain(e.target.value)} className="ods-mono-data" />
+            </FormField>
+            <FormField className="sm:col-span-2" required label={t(lang, '공개 제목 (title, 필수)', 'Public Title (Required)')}>
+              <TextInput maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} />
+            </FormField>
+            <FormField label={t(lang, '연결 카탈로그 후보 ID (선택)', 'Catalogue Candidate ID (Optional)')}>
+              <TextInput value={candidateId} onChange={(e) => setCandidateId(e.target.value)} placeholder="optional slug" className="ods-mono-data" />
+            </FormField>
+            <FormField label={t(lang, '공개 연구 질문 (선택)', 'Public Research Question (Optional)')}>
+              <TextInput value={question} onChange={(e) => setQuestion(e.target.value)} />
+            </FormField>
+            <FormField
+              className="sm:col-span-2"
+              required
+              label={t(lang, '사용권 및 공개 적법성 진술 (rights_statement, 필수)', 'Rights Statement (Required)')}
+            >
+              <TextArea
                 rows={2}
                 maxLength={2000}
                 value={rightsStatement}
@@ -220,59 +160,37 @@ export function PublicManifestModal({
                   '예: CC-BY-4.0 공개 관측 자료에 기반하며 개인정보·로컬 경로·기밀 정보가 포함되지 않았음을 확인함.',
                   'e.g., CC-BY-4.0; derived from public observational data with no private paths, PII, or credentials.',
                 )}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs leading-5 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
               />
-            </div>
+            </FormField>
           </div>
 
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium dark:border-slate-700"
-            >
-              {t(lang, '닫기', 'Close')}
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-            >
-              <FileJson className="h-3.5 w-3.5" />
-              <span>{busy ? t(lang, '생성 중…', 'Generating…') : t(lang, '정제된 명세 미리보기 생성', 'Generate Sanitized Preview')}</span>
-            </button>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" onClick={onClose}>{t(lang, '닫기', 'Close')}</Button>
+            <Button type="submit" variant="primary" loading={busy} leftIcon={<FileJson className="h-4 w-4" />}>
+              {t(lang, '정제된 명세 미리보기 생성', 'Generate Sanitized Preview')}
+            </Button>
           </div>
         </form>
 
         {preview && (
-          <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div className="space-y-3 border-t border-border-default pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <HashChip hash={preview.sha256} label="MANIFEST SHA-256" />
-                <span className="font-mono text-[11px] text-slate-500">scope: {preview.scope}</span>
+                <span className="ods-mono-data text-fg-muted">scope: {preview.scope}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                >
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{copied ? t(lang, '복사됨', 'Copied') : t(lang, 'JSON 복사', 'Copy JSON')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>{manifestId.trim() || 'manifest'}.json</span>
-                </button>
-              </div>
+              <Button variant="outline" onClick={handleDownload} leftIcon={<Download className="h-4 w-4" />}>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{manifestId.trim() || 'manifest'}.json</span>
+              </Button>
             </div>
-            <pre className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-[11px] leading-5 text-slate-100 dark:border-slate-800">
-              {preview.canonical_json}
-            </pre>
+            <CodeBlock
+              code={preview.canonical_json}
+              label="public-manifest.json"
+              maxHeight={288}
+              copyLabel={t(lang, 'JSON 복사', 'Copy JSON')}
+              copiedLabel={t(lang, '복사됨', 'Copied')}
+              copyFailedLabel={t(lang, '복사 실패', 'Copy failed')}
+            />
           </div>
         )}
       </div>
