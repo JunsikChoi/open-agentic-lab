@@ -1,12 +1,9 @@
-import { useEffect, useRef } from 'react'
-import type { KeyboardEvent } from 'react'
 import type { GraphEdge, GraphNode, Lang } from '../../types'
 import { shortHash, stageName, t } from '../../i18n'
 import { DemoHatchPattern, MarkerGlyph, useVizId } from './encoding'
 import {
   EDGE_STYLES,
   FAMILY_GLYPH,
-  FAMILY_LABEL,
   NODE_H,
   NODE_W,
   PAD_X,
@@ -14,36 +11,21 @@ import {
   edgeLabel,
   edgeStyle,
   isDemoNode,
-  nextNodeId,
   nodeFamily,
   nodeTone,
   showsL3,
 } from './provenanceModel'
-import type { GraphLayout, NavKey } from './provenanceModel'
-
-const NAV_KEYS = new Set<string>(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'])
+import type { GraphLayout } from './provenanceModel'
+import { ProvenanceNodeButtons } from './ProvenanceNodeButtons'
 
 function truncate(text: string, max: number) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
 
-export function nodeAriaLabel(node: GraphNode, edges: GraphEdge[], lang: Lang, l3: boolean): string {
-  const fam = FAMILY_LABEL[nodeFamily(node)][lang]
-  const incoming = edges.filter((e) => e.to === node.id).map((e) => edgeLabel(e.relation, lang))
-  const outgoing = edges.filter((e) => e.from === node.id).map((e) => edgeLabel(e.relation, lang))
-  const parts = [
-    `${fam}: ${node.label}`,
-    `rev ${node.revision}`,
-    `${t(lang, '상태', 'status')} ${node.status ?? '—'}`,
-    `${t(lang, '유효성', 'standing')} ${node.standing}`,
-    `${t(lang, '들어오는 관계', 'incoming')} ${incoming.length}${incoming.length ? ` (${incoming.join(', ')})` : ''}`,
-    `${t(lang, '나가는 관계', 'outgoing')} ${outgoing.length}${outgoing.length ? ` (${outgoing.join(', ')})` : ''}`,
-  ]
-  if (isDemoNode(node)) parts.push('SYNTHETIC DEMO')
-  if (l3) parts.push(t(lang, 'L3 독립 재현', 'L3 independent reproduction'))
-  return parts.join(' · ')
-}
-
+/**
+ * Provenance DAG = non-interactive role="img" SVG (edges, cards, labels) + a sibling overlay of
+ * real <button>s (ProvenanceNodeButtons). Nothing interactive lives inside role="img".
+ */
 export function ProvenanceCanvas({
   nodes,
   edges,
@@ -75,38 +57,19 @@ export function ProvenanceCanvas({
   highlight: { nodes: Set<string>; edges: Set<number> } | null
   l3QualifiedIds?: Set<string>
   onActiveChange: (id: string, focus: boolean) => void
-  onHover: (id: string | null) => void
+  onHover: (id: string) => void
   onHoverEnd: (id: string) => void
   onSelect: (id: string) => void
 }) {
   const uid = useVizId('prov')
   const hatchId = `${uid}-hatch`
-  const nodeRefs = useRef(new Map<string, SVGGElement>())
-
-  // Move DOM focus only when the keyboard asked for it (focusRequest changed since last
-  // render), never on mount, filter changes or other activeId updates.
-  const handledFocusRequest = useRef(focusRequest)
-  useEffect(() => {
-    if (focusRequest === handledFocusRequest.current) return
-    handledFocusRequest.current = focusRequest
-    if (activeId) nodeRefs.current.get(activeId)?.focus()
-  }, [focusRequest, activeId])
-
-  const onNodeKey = (event: KeyboardEvent<SVGGElement>, id: string) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault()
-      onSelect(id)
-      return
-    }
-    if (!NAV_KEYS.has(event.key)) return
-    event.preventDefault()
-    onActiveChange(nextNodeId(layout, visibleNodes, id, event.key as NavKey), true)
-  }
-
+  const width = Math.round(layout.width * zoom)
+  const height = Math.round(layout.height * zoom)
   return (
+    <div className="relative" style={{ width, height }}>
     <svg
-      width={Math.round(layout.width * zoom)}
-      height={Math.round(layout.height * zoom)}
+      width={width}
+      height={height}
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       className="block"
       role="img"
@@ -193,32 +156,13 @@ export function ProvenanceCanvas({
         return (
           <g
             key={node.id}
-            ref={(el) => {
-              if (el) nodeRefs.current.set(node.id, el)
-              else nodeRefs.current.delete(node.id)
-            }}
-            data-node-id={node.id}
+            data-node-shape={node.id}
             data-node-family={family}
             data-demo={isDemoNode(node) ? 'true' : undefined}
+            data-active={isActive ? 'true' : undefined}
             transform={`translate(${pos.x}, ${pos.y})`}
-            onClick={() => {
-              onActiveChange(node.id, false)
-              onSelect(node.id)
-            }}
-            onMouseEnter={() => onHover(node.id)}
-            onMouseLeave={() => onHoverEnd(node.id)}
-            onFocus={() => {
-              onHover(node.id)
-              if (!isActive) onActiveChange(node.id, false)
-            }}
-            onBlur={() => onHoverEnd(node.id)}
-            onKeyDown={(e) => onNodeKey(e, node.id)}
-            className="cursor-pointer outline-none transition-opacity duration-150 [&:focus-visible>rect:first-of-type]:[stroke-width:3.5] [&:focus-visible>rect:first-of-type]:[stroke:var(--border-focus)]!"
+            className="pointer-events-none transition-opacity duration-150"
             opacity={dimmed ? (shown ? 0.3 : 0.15) : tone.muted ? 0.75 : 1}
-            role="button"
-            tabIndex={shown && isActive ? 0 : -1}
-            aria-label={nodeAriaLabel(node, edges, lang, l3)}
-            aria-pressed={selected}
           >
             <rect
               width={NODE_W}
@@ -250,5 +194,22 @@ export function ProvenanceCanvas({
         )
       })}
     </svg>
+    <ProvenanceNodeButtons
+      nodes={nodes}
+      edges={edges}
+      layout={layout}
+      zoom={zoom}
+      lang={lang}
+      selectedId={selectedId}
+      activeId={activeId}
+      focusRequest={focusRequest}
+      visibleNodes={visibleNodes}
+      l3QualifiedIds={l3QualifiedIds}
+      onActiveChange={onActiveChange}
+      onHover={onHover}
+      onHoverEnd={onHoverEnd}
+      onSelect={onSelect}
+    />
+    </div>
   )
 }

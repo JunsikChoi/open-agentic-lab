@@ -59,28 +59,50 @@ export function isLowerBetterMetric(metricKey: string): boolean {
   return tokens.some((tok) => LOWER_IS_BETTER_TOKENS.has(tok))
 }
 
-export type DeltaDirection = 'none' | 'neutral' | 'better' | 'worse'
+export type DeltaDirection = 'none' | 'neutral' | 'better' | 'worse' | 'overflow'
 
 export interface MetricDelta {
   text: string
   direction: DeltaDirection
 }
 
-/** Exact delta vs baseline; direction is only claimed for known lower-is-better error metrics. */
+/**
+ * Exact delta vs baseline; direction is only claimed for known lower-is-better error metrics.
+ * Non-finite inputs give '—'; a non-finite difference (e.g. 1e308 - -1e308) is reported as
+ * 'overflow' rather than printing +Infinity.
+ */
 export function formatMetricDelta(metricKey: string, base: number | undefined, curr: number | undefined): MetricDelta {
-  if (typeof base !== 'number' || typeof curr !== 'number' || !Number.isFinite(base) || !Number.isFinite(curr)) {
-    return { text: '—', direction: 'none' }
-  }
-  const diff = curr - base
+  if (!Number.isFinite(base) || !Number.isFinite(curr)) return { text: '—', direction: 'none' }
+  const b = base as number
+  const diff = (curr as number) - b
+  if (!Number.isFinite(diff)) return { text: '—', direction: 'overflow' }
   const sign = diff > 0 ? '+' : ''
-  const pct = base !== 0 ? ` (${sign}${((diff / Math.abs(base)) * 100).toFixed(1)}%)` : ''
+  const ratio = b !== 0 ? (diff / Math.abs(b)) * 100 : Number.NaN
+  const pct = Number.isFinite(ratio) ? ` (${sign}${ratio.toFixed(1)}%)` : ''
+  const abs = Math.abs(diff)
+  const diffText = abs !== 0 && (abs >= 1e9 || abs < 1e-4) ? diff.toExponential(4) : diff.toFixed(4)
   const directional = isLowerBetterMetric(metricKey)
   const direction: DeltaDirection =
     !directional || Math.abs(diff) < 1e-12 ? 'neutral' : diff < 0 ? 'better' : 'worse'
-  return { text: `${sign}${diff.toFixed(4)}${pct}`, direction }
+  return { text: `${sign}${diffText}${pct}`, direction }
 }
 
+/** Metric value only when it is a finite number; NaN/Infinity are treated as missing. */
 export function metricValue(record: LabRecord, metric: string): number | undefined {
   const v = record.payload?.result?.metrics?.[metric]
-  return typeof v === 'number' ? v : undefined
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+
+export function formatMetricValue(v: number | undefined): string {
+  if (v === undefined || !Number.isFinite(v)) return '—'
+  const abs = Math.abs(v)
+  return abs !== 0 && (abs >= 1e9 || abs < 1e-4) ? v.toExponential(4) : v.toFixed(4)
+}
+
+/**
+ * Distinct non-empty unit strings among runs that report a finite value for one metric.
+ * More than one entry means the values are not directly comparable.
+ */
+export function metricUnits<T>(runs: T[], hasValue: (run: T) => boolean, unitsOf: (run: T) => string): string[] {
+  return Array.from(new Set(runs.filter(hasValue).map(unitsOf).filter((u) => u.trim() !== '')))
 }

@@ -160,7 +160,7 @@ describe('ProvenanceGraph', () => {
     const reviewed = svg.querySelector('path[data-relation="reviewed_by"]')!
     expect(reviewed.getAttribute('stroke-dasharray')).toBe('1 3')
     expect((reviewed as SVGElement).style.stroke).toBe('var(--viz-series-3)')
-    expect(svg.querySelector('[data-node-id="repro"]')!.getAttribute('data-demo')).toBe('true')
+    expect(svg.querySelector('[data-node-shape="repro"]')!.getAttribute('data-demo')).toBe('true')
     expect(svg.querySelector('pattern[id$="-hatch"]')).toBeTruthy()
   })
 
@@ -195,18 +195,25 @@ describe('ProvenanceGraph', () => {
     expect(onSelect).toHaveBeenCalledTimes(2)
   })
 
-  it('zooms in to 120%, resets to 100% and fits to view', () => {
-    renderGraph()
+  it('zooms in to 120%, resets to 100%, never zooms below 100% and fits to view', () => {
+    const { nodeEl } = renderGraph()
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     expect(screen.getByText('120%')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Reset zoom to 100%' }))
     expect(screen.getByText('100%')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Zoom out' }) as HTMLButtonElement).disabled).toBe(true)
 
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500)
+    // Narrow viewport: Fit stays at 100% (never shrinks targets/text) instead of 40%.
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500)
     fireEvent.click(screen.getByRole('button', { name: 'Fit to view' }))
-    const svg = screen.getByRole('img', { name: 'Research provenance graph' })
-    expect(Number(svg.getAttribute('width'))).toBeLessThanOrEqual(500)
-    expect(screen.queryByText('100%')).toBeNull()
+    expect(screen.getByText('100%')).toBeTruthy()
+    expect(parseFloat(nodeEl('root').style.height)).toBeGreaterThanOrEqual(44)
+
+    // Wide viewport: Fit grows up to the 200% ceiling.
+    width.mockReturnValue(4000)
+    fireEvent.click(screen.getByRole('button', { name: 'Fit to view' }))
+    expect(screen.getByText('200%')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Zoom in' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('filters by relation group and skips filtered nodes in keyboard navigation', () => {

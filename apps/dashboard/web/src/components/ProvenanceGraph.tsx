@@ -4,7 +4,7 @@ import { t } from '../i18n'
 import { ProvenanceCanvas } from './viz/ProvenanceCanvas'
 import { ProvenanceTable } from './viz/ProvenanceTable'
 import { ProvenanceLegend, ProvenanceToolbar, ZOOM_MAX, ZOOM_MIN } from './viz/ProvenanceToolbar'
-import { EDGE_STYLES, applyFilter, computeLayout, lineage, nodeFamily } from './viz/provenanceModel'
+import { EDGE_STYLES, NODE_H, NODE_W, applyFilter, computeLayout, lineage, nodeFamily } from './viz/provenanceModel'
 import type { NodeFamily, RelationFilter } from './viz/provenanceModel'
 
 const BASE_RELATIONS = ['derived_from', 'reviewed_by', 'supports', 'reproduces', 'evaluated_by', 'contradicts', 'supersedes', 'informs']
@@ -60,13 +60,23 @@ export function ProvenanceGraph({
     if (focus) setFocusRequest((n) => n + 1)
   }
 
+  // Fit to view: largest zoom in [100%, 200%] that fits the canvas width (never below 100%,
+  // so node targets and text keep ODS minimums), then centre the active node in the scroller.
   const fitToView = () => {
-    const available = (canvasRef.current?.clientWidth ?? 0) - 16
-    if (available <= 0 || layout.width <= 0) {
-      setZoom(1)
-      return
-    }
-    setZoom(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.floor((available / layout.width) * 10) / 10)))
+    const el = canvasRef.current
+    const available = (el?.clientWidth ?? 0) - 16
+    const next =
+      available > 0 && layout.width > 0
+        ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.floor((available / layout.width) * 10) / 10))
+        : ZOOM_MIN
+    setZoom(next)
+    const pos = activeId ? layout.positions.get(activeId) : undefined
+    if (!el) return
+    // After the zoomed canvas has rendered, so the scroll extent already matches `next`.
+    requestAnimationFrame(() => {
+      el.scrollLeft = pos ? Math.max(0, (pos.x + NODE_W / 2) * next - el.clientWidth / 2) : 0
+      el.scrollTop = pos ? Math.max(0, (pos.y + NODE_H / 2) * next - el.clientHeight / 2) : 0
+    })
   }
 
   return (

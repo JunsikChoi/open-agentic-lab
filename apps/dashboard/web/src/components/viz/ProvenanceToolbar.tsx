@@ -7,8 +7,9 @@ import { FAMILY_GLYPH, FAMILY_LABEL, FILTER_GROUPS, FILTER_ORDER, edgeLabel, edg
 import type { NodeFamily, RelationFilter } from './provenanceModel'
 import { FOCUS } from './vizTable'
 
-export const ZOOM_MIN = 0.4
-export const ZOOM_MAX = 1.6
+// Zoom never shrinks below 1.0: node cards stay >= 60px tall and SVG text >= 12px.
+export const ZOOM_MIN = 1
+export const ZOOM_MAX = 2
 
 const CONTROL = `inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 ods-label-md transition-colors disabled:cursor-not-allowed disabled:opacity-50 min-w-[var(--touch-desktop-min)] pointer-coarse:min-w-[var(--touch-coarse-min)] ${TOUCH_TARGET} ${FOCUS}`
 const IDLE = 'text-fg-secondary hover:bg-surface-subtle hover:text-fg-primary'

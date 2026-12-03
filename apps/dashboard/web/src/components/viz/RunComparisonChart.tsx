@@ -14,6 +14,8 @@ import {
   seriesMarker,
   useVizId,
 } from './encoding'
+import { formatNumber, isFiniteNumber, zeroAnchoredScale } from './scale'
+import { metricUnits } from './runCompareModel'
 
 export interface ComparableRunSeries {
   id: string
@@ -26,33 +28,29 @@ export interface ComparableRunSeries {
   status: string
 }
 
-const fmtTick = (val: number) => {
-  const abs = Math.abs(val)
-  if (abs >= 100) return val.toFixed(1)
-  if (abs >= 1) return val.toFixed(2)
-  return val.toFixed(3)
-}
-
 export function RunComparisonChart({ runs, lang }: { runs: ComparableRunSeries[]; lang: Lang }) {
   const hatchId = useVizId('run-hatch')
-  const metricKeys = Array.from(
+  const allKeys = Array.from(
     new Set(runs.flatMap((r) => Object.keys(r.metrics).filter((k) => typeof r.metrics[k] === 'number'))),
   )
-  if (runs.length === 0 || metricKeys.length === 0) return null
+  if (runs.length === 0 || allKeys.length === 0) return null
+
+  // Never plot incompatible units on one numeric axis: metrics whose runs report differing
+  // unit strings are excluded from the chart and listed explicitly instead.
+  const unitsByKey = new Map(
+    allKeys.map((k) => [k, metricUnits(runs, (r) => isFiniteNumber(r.metrics[k]), (r) => r.units)] as const),
+  )
+  const metricKeys = allKeys.filter((k) => (unitsByKey.get(k)?.length ?? 0) <= 1)
+  const excludedKeys = allKeys.filter((k) => (unitsByKey.get(k)?.length ?? 0) > 1)
 
   const hasDemo = runs.some((r) => r.evidenceClass === 'demo')
-  const distinctUnits = Array.from(new Set(runs.map((r) => r.units).filter(Boolean)))
-  const unitText = distinctUnits.length === 1 ? distinctUnits[0] : distinctUnits.join(' / ')
+  const distinctUnits = Array.from(new Set(metricKeys.flatMap((k) => unitsByKey.get(k) ?? [])))
+  const unitText = distinctUnits.join(' / ')
 
-  const allValues = runs.flatMap((r) =>
-    metricKeys.map((k) => r.metrics[k]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v)),
-  )
-  const rawMin = Math.min(0, ...allValues)
-  const rawMax = Math.max(0, ...allValues)
-  const hasNegative = rawMin < 0
-  const maxBound = rawMax > 0 ? rawMax * 1.25 : hasNegative ? 0 : 1
-  const minBound = hasNegative ? rawMin * 1.25 : 0
-  const range = Math.max(maxBound - minBound, 0.0001)
+  const allValues = runs.flatMap((r) => metricKeys.map((k) => r.metrics[k]).filter(isFiniteNumber))
+  const hasNegative = allValues.some((v) => v < 0)
+  // Normalised, overflow-safe scale: [-1e308, 1e308] still yields finite coordinates.
+  const scale = zeroAnchoredScale(allValues, 1.25)
 
   // Geometry budgeted for 12px labels: each bar is wide enough for a 5-char mono value.
   const padLeft = 64
@@ -67,9 +65,9 @@ export function RunComparisonChart({ runs, lang }: { runs: ComparableRunSeries[]
   const plotW = Math.max(420, metricKeys.length * (groupW + groupGap) + groupGap)
   const svgW = padLeft + plotW + padRight
   const svgH = padTop + plotH + padBottom
-  const valueToY = (v: number) => padTop + ((maxBound - v) / range) * plotH
+  const valueToY = (v: number) => padTop + scale.frac(v) * plotH
   const zeroY = valueToY(0)
-  const tickValues = [0, 0.25, 0.5, 0.75, 1].map((frac) => minBound + (maxBound - minBound) * frac)
+  const tickValues = scale.ticks(5)
 
   return (
     <div className="min-w-0 space-y-3 rounded-xl border border-border-default bg-surface-1 p-4">
@@ -85,6 +83,8 @@ export function RunComparisonChart({ runs, lang }: { runs: ComparableRunSeries[]
               : t(lang, '축 단위: 각 실행 명세 참조', 'Axis units: see run manifest')}
             {' · '}
             {t(lang, `비교 대상 ${runs.length}건`, `${runs.length} runs compared`)}
+            {excludedKeys.length > 0 &&
+              ` · ${t(lang, `단위 불일치로 ${excludedKeys.length}개 지표 제외`, `${excludedKeys.length} metric(s) excluded for unit mismatch`)}`}
           </div>
         </div>
         {hasDemo && <Badge tone="demo">SYNTHETIC DEMO</Badge>}
@@ -106,6 +106,23 @@ export function RunComparisonChart({ runs, lang }: { runs: ComparableRunSeries[]
         ))}
       </ul>
 
+      {excludedKeys.length > 0 && (
+        <AlertBanner tone="attention" title={t(lang, '단위 불일치 · 공유 축에서 제외', 'Unit mismatch · excluded from shared axis')}>
+          <ul className="space-y-0.5" data-unit-mismatch-list="true">
+            {excludedKeys.map((k) => (
+              <li key={k} className="ods-mono-data break-all">
+                {k.replace(/_/g, ' ').toUpperCase()}:{' '}
+                {runs
+                  .filter((r) => isFiniteNumber(r.metrics[k]))
+                  .map((r) => `r${r.revision} = ${formatNumber(r.metrics[k], 4)} ${r.units || t(lang, '단위 미확인', 'unit unknown')}`)
+                  .join(' · ')}
+              </li>
+            ))}
+          </ul>
+        </AlertBanner>
+      )}
+
+      {metricKeys.length > 0 && (
       <div className="relative max-w-full overflow-x-auto">
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
@@ -136,7 +153,7 @@ export function RunComparisonChart({ runs, lang }: { runs: ComparableRunSeries[]
                   strokeDasharray={isZero ? undefined : '3 3'}
                 />
                 <text x={padLeft - 8} y={y + 4} textAnchor="end" className="ods-mono-data fill-fg-muted">
-                  {fmtTick(val)}
+                  {formatNumber(val)}
                 </text>
               </g>
             )
@@ -181,7 +198,7 @@ export function RunComparisonChart({ runs, lang }: { runs: ComparableRunSeries[]
                   const barH = val === 0 ? 2 : Math.max(1.5, Math.abs(valY - zeroY))
                   const markerY = isNeg ? y + barH + 7 : y - 7
                   const labelY = isNeg ? Math.min(padTop + plotH + 14, markerY + 16) : Math.max(padTop - 4, markerY - 8)
-                  const title = `r${run.revision} · ${metricLabel}: ${val.toFixed(4)} ${run.units}`
+                  const title = `r${run.revision} · ${metricLabel}: ${formatNumber(val, 4)} ${run.units}`
                   return (
                     <g key={run.id} data-series-index={rIdx}>
                       <rect
@@ -208,7 +225,7 @@ export function RunComparisonChart({ runs, lang }: { runs: ComparableRunSeries[]
                       )}
                       <MarkerGlyph shape={seriesMarker(rIdx)} cx={x + barW / 2} cy={markerY} size={9} color={color} />
                       <text x={x + barW / 2} y={labelY} textAnchor="middle" className="ods-mono-data fill-fg-primary">
-                        {val === 0 ? '0.000' : Math.abs(val) >= 100 ? val.toFixed(1) : val.toFixed(3)}
+                        {formatNumber(val)}
                       </text>
                     </g>
                   )
@@ -229,6 +246,7 @@ export function RunComparisonChart({ runs, lang }: { runs: ComparableRunSeries[]
           })}
         </svg>
       </div>
+      )}
 
       {hasDemo && (
         <AlertBanner tone="demo">

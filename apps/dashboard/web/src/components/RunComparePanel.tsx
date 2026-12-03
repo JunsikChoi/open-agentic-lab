@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Bot, FlaskConical, GitCompare } from 'lucide-react'
 import type { LabRecord, Lang } from '../types'
@@ -9,11 +9,18 @@ import { ProviderRunsSection } from './viz/ProviderRunsSection'
 
 type Section = 'analysis' | 'provider'
 
-/** Keep at least min(2, available) valid selections when the record list changes. */
-function reconcile(prev: string[], runs: LabRecord[]): string[] {
+/**
+ * Reconcile a selection after `records` refreshes.
+ * - Once the user has chosen runs, any surviving selected id is kept as-is (even a single run).
+ * - Before any user choice, the default "two most recent" selection follows new runs.
+ * - The default is only restored when nothing selected survives.
+ */
+function reconcileSelection(prev: string[], runs: LabRecord[], userChosen: boolean): string[] {
   const valid = prev.filter((id) => runs.some((r) => r.id === id))
-  if (valid.length >= Math.min(2, runs.length)) return valid
-  return runs.slice(0, 2).map((r) => r.id)
+  const fallback = runs.slice(0, 2).map((r) => r.id)
+  if (valid.length === 0) return fallback
+  if (userChosen) return valid.length === prev.length ? prev : valid
+  return valid.length >= Math.min(2, runs.length) ? valid : fallback
 }
 
 function toggleId(list: string[], id: string): string[] {
@@ -52,12 +59,15 @@ export function RunComparePanel({
     providerRuns.slice(0, 2).map((r) => r.id),
   )
 
+  const analysisChosen = useRef(false)
+  const providerChosen = useRef(false)
+
   useEffect(() => {
-    setSelectedAnalysisIds((prev) => reconcile(prev, analysisRuns))
+    setSelectedAnalysisIds((prev) => reconcileSelection(prev, analysisRuns, analysisChosen.current))
   }, [analysisRuns])
 
   useEffect(() => {
-    setSelectedProviderIds((prev) => reconcile(prev, providerRuns))
+    setSelectedProviderIds((prev) => reconcileSelection(prev, providerRuns, providerChosen.current))
   }, [providerRuns])
 
   useEffect(() => {
@@ -131,7 +141,10 @@ export function RunComparePanel({
           runs={analysisRuns}
           compared={comparedAnalysis}
           selectedIds={selectedAnalysisIds}
-          onToggle={(id) => setSelectedAnalysisIds((prev) => toggleId(prev, id))}
+          onToggle={(id) => {
+            analysisChosen.current = true
+            setSelectedAnalysisIds((prev) => toggleId(prev, id))
+          }}
           onSelectRecord={onSelectRecord}
           lang={lang}
         />
@@ -141,7 +154,10 @@ export function RunComparePanel({
           compared={comparedProviders}
           selectedIds={selectedProviderIds}
           recordById={recordById}
-          onToggle={(id) => setSelectedProviderIds((prev) => toggleId(prev, id))}
+          onToggle={(id) => {
+            providerChosen.current = true
+            setSelectedProviderIds((prev) => toggleId(prev, id))
+          }}
           onSelectRecord={onSelectRecord}
           lang={lang}
         />

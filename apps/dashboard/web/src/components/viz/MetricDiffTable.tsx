@@ -1,7 +1,14 @@
 import type { LabRecord, Lang } from '../../types'
 import { t } from '../../i18n'
-import { Panel } from '../../design-system'
-import { extractUnits, formatMetricDelta, isLowerBetterMetric, metricValue } from './runCompareModel'
+import { Badge, Panel } from '../../design-system'
+import {
+  extractUnits,
+  formatMetricDelta,
+  formatMetricValue,
+  isLowerBetterMetric,
+  metricUnits,
+  metricValue,
+} from './runCompareModel'
 import type { DeltaDirection } from './runCompareModel'
 import { TABLE, TBODY, TD, TH, THEAD, TR, TableScroll } from './vizTable'
 
@@ -11,6 +18,7 @@ const DIRECTION_STYLE: Record<DeltaDirection, { className: string; glyph: string
   neutral: { className: 'text-fg-secondary', glyph: '', ko: '', en: '' },
   better: { className: 'text-intent-verified-fg', glyph: '▼', ko: '개선', en: 'better' },
   worse: { className: 'text-intent-attention-fg', glyph: '▲', ko: '악화', en: 'worse' },
+  overflow: { className: 'text-intent-attention-fg', glyph: '', ko: '차이가 표현 범위 초과', en: 'difference exceeds numeric range' },
 }
 
 export function MetricDiffTable({
@@ -23,14 +31,13 @@ export function MetricDiffTable({
   lang: Lang
 }) {
   const baseline = runs[0]
-  const units = Array.from(new Set(runs.map(extractUnits).filter(Boolean))).join(' / ') || '—'
   return (
     <Panel
       title={t(lang, '지표 변화량 비교표 (Metric Diff & Δ)', 'Metric Diff Table (Exact Δ)')}
       subtitle={t(
         lang,
-        '기준 실행(가장 이른 리비전) 대비 각 실행의 절대 변화량(Δ)과 상대 변화율(%)을 표시합니다.',
-        'Shows exact values, units, and absolute/relative deltas (Δ) against the earliest selected baseline run.',
+        '기준 실행(가장 이른 리비전) 대비 각 실행의 절대 변화량(Δ)과 상대 변화율(%)을 표시합니다. 단위가 다른 지표는 Δ를 계산하지 않습니다.',
+        'Shows exact values, units, and absolute/relative deltas (Δ) against the earliest selected baseline run. Deltas are never computed across differing units.',
       )}
       noPad
     >
@@ -55,8 +62,10 @@ export function MetricDiffTable({
           <tbody className={TBODY}>
             {metricKeys.map((metric) => {
               const baseVal = metricValue(baseline, metric)
+              const units = metricUnits(runs, (r) => metricValue(r, metric) !== undefined, extractUnits)
+              const mismatch = units.length > 1
               return (
-                <tr key={metric} className={TR}>
+                <tr key={metric} className={TR} data-unit-mismatch={mismatch ? 'true' : undefined}>
                   <td className={`${TD} pl-5`}>
                     <div className="ods-mono-data font-semibold text-fg-primary">
                       {metric.replace(/_/g, ' ').toUpperCase()}
@@ -64,20 +73,40 @@ export function MetricDiffTable({
                     {isLowerBetterMetric(metric) && (
                       <div className="mt-0.5 ods-caption text-fg-muted">{t(lang, '낮을수록 유리', 'lower is better')}</div>
                     )}
+                    {mismatch && (
+                      <Badge tone="attention" className="mt-1">
+                        {t(lang, '단위 불일치', 'Unit mismatch')}
+                      </Badge>
+                    )}
                   </td>
                   {runs.map((run, idx) => {
                     const val = metricValue(run, metric)
+                    const runUnit = extractUnits(run)
+                    if (mismatch) {
+                      return (
+                        <td key={run.id} className={`${TD} ods-mono-data`}>
+                          <div className="font-semibold text-fg-primary">
+                            {formatMetricValue(val)} {val !== undefined ? runUnit || t(lang, '단위 미확인', 'unit unknown') : ''}
+                          </div>
+                          {idx > 0 && (
+                            <div className="mt-0.5 text-intent-attention-fg" data-delta-direction="unit-mismatch">
+                              {t(lang, 'Δ 계산 안 함 (단위 불일치)', 'Δ not computed (unit mismatch)')}
+                            </div>
+                          )}
+                        </td>
+                      )
+                    }
                     const delta = idx > 0 ? formatMetricDelta(metric, baseVal, val) : null
                     const style = delta ? DIRECTION_STYLE[delta.direction] : null
                     return (
                       <td key={run.id} className={`${TD} ods-mono-data`}>
-                        <div className="font-semibold text-fg-primary">{typeof val === 'number' ? val.toFixed(4) : '—'}</div>
+                        <div className="font-semibold text-fg-primary">{formatMetricValue(val)}</div>
                         {delta && style && (
                           <div className={`mt-0.5 ${style.className}`} data-delta-direction={delta.direction}>
                             Δ {delta.text}
-                            {style.glyph && (
+                            {(style.glyph || delta.direction === 'overflow') && (
                               <span className="ml-1 whitespace-nowrap">
-                                <span aria-hidden="true">{style.glyph} </span>
+                                {style.glyph && <span aria-hidden="true">{style.glyph} </span>}
                                 {lang === 'ko' ? style.ko : style.en}
                               </span>
                             )}
@@ -86,7 +115,9 @@ export function MetricDiffTable({
                       </td>
                     )
                   })}
-                  <td className={`${TD} ods-mono-data text-fg-muted`}>{units}</td>
+                  <td className={`${TD} ods-mono-data text-fg-muted`}>
+                    {units.length === 0 ? '—' : units.join(' ≠ ')}
+                  </td>
                 </tr>
               )
             })}
