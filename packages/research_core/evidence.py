@@ -182,7 +182,6 @@ CLAIM_SIDES = ("supporting", "counter")
 _SIDE_KEYS = (("supporting", "evidence_ids"), ("counter", "counter_evidence_ids"))
 _SYNTHETIC_TYPES = ("simulated", "synthetic")
 _LINEAGE_KEYS = ("depends_on", "inputs")
-_MAX_DEPTH = 32
 
 
 def _dict(value: Any) -> Mapping[str, Any]:
@@ -339,13 +338,22 @@ def _measured(record: Mapping[str, Any], accepted: Mapping[str, Any]) -> bool:
 
 
 def _referenced(payload: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """Refs a record's lineage points at: its inputs and, for an evaluation, its development run."""
+    """Refs a record's lineage points at: its inputs and, for an evaluation, its development run.
+
+    When ``depends_on`` is present (not ``None``), it is authoritative for input refs and is not
+    merged with fallback ``inputs``/``hypothesis``/``data`` keys.
+    """
     refs: list[Any] = []
-    for key in _LINEAGE_KEYS:
-        items = payload.get(key)
+    depends = payload.get("depends_on")
+    if depends is not None:
+        if isinstance(depends, (list, tuple)):
+            refs.extend(depends)
+    else:
+        items = payload.get("inputs")
         if isinstance(items, (list, tuple)):
             refs.extend(items)
-    refs.extend(payload.get(key) for key in ("hypothesis", "data", "development_run", "analysis"))
+        refs.extend(payload.get(key) for key in ("hypothesis", "data"))
+    refs.extend(payload.get(key) for key in ("development_run", "analysis"))
     return [ref for ref in map(_ref, refs) if ref is not None]
 
 
@@ -353,6 +361,7 @@ def _lineage_closure(roots: Sequence[Mapping[str, Any]], records: Any) -> list[M
     """``roots`` plus every record they transitively reference, resolved by exact ``(id, sha256)``.
 
     ``supersedes`` is not followed: a superseded attempt is history, not an input of its successor.
+    Visited-set deduplication prevents cycles without silently truncating deep linear chains.
     """
     by_ref: dict[tuple[str, str], Mapping[str, Any]] = {}
     for item in _records(records):
@@ -362,7 +371,7 @@ def _lineage_closure(roots: Sequence[Mapping[str, Any]], records: Any) -> list[M
     lineage: list[Mapping[str, Any]] = list(roots)
     seen = {id(item) for item in roots}
     frontier = list(roots)
-    for _ in range(_MAX_DEPTH):
+    while frontier:
         following: list[Mapping[str, Any]] = []
         for item in frontier:
             payload = _payload(item)
@@ -372,8 +381,6 @@ def _lineage_closure(roots: Sequence[Mapping[str, Any]], records: Any) -> list[M
                     seen.add(id(target))
                     lineage.append(target)
                     following.append(target)
-        if not following:
-            break
         frontier = following
     return lineage
 

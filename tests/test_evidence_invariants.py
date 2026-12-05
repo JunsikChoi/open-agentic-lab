@@ -577,9 +577,38 @@ class WorkbenchSummaryContractTests(unittest.TestCase):
 
     def test_citation_summary_puts_kind_status_and_class_at_top_level(self) -> None:
         summary = workbench._record_summary({**DEV_RUN, "revision": 3}, {})
-        self.assertEqual((summary["kind"], summary["status"], summary["evidence_class"]),
-                         ("run", "succeeded", "development_estimate"))
+        self.assertEqual((summary["kind"], summary["status"], summary["evidence_class"], summary["synthetic"]),
+                         ("run", "succeeded", "development_estimate", False))
         self.assertNotIn("payload", summary)
+
+    def test_citation_summary_marks_relabeled_fixture_method_synthetic(self) -> None:
+        relabeled = _run(
+            rid="relabeled-fixture",
+            evidence_class="development_estimate",
+            result={"method": {"id": "oal.fixture.mae"}, "metrics": {"mae": 0.7}},
+        )
+        summary = workbench._record_summary({**relabeled, "revision": 3}, {})
+        self.assertTrue(summary["synthetic"])
+
+    def test_lineage_depends_on_ignores_fallback_inputs_and_exceeds_32_hops(self) -> None:
+        stale_demo = _run(rid="stale-demo", evidence_class="demo")
+        clean_run = _run(rid="clean-run")
+        clean_run["payload"]["inputs"] = [{"id": stale_demo["id"], "sha256": stale_demo["sha256"]}]
+        self.assertTrue(is_measured_evidence_record(clean_run, ACTIVE, ACCEPTED, [stale_demo, clean_run]))
+
+        # 35-hop ancestor chain ending at a demo record must still be detected (no 32-hop cutoff).
+        demo_root = _run(rid="hop-0", evidence_class="demo")
+        chain = [demo_root]
+        prev = demo_root
+        for hop in range(1, 36):
+            node = _run(
+                rid=f"hop-{hop}",
+                depends_on=[{"id": prev["id"], "sha256": prev["sha256"]}],
+            )
+            chain.append(node)
+            prev = node
+        self.assertTrue(is_synthetic_lineage({"analysis": chain[-1]}, chain))
+        self.assertFalse(is_measured_evidence_record(chain[-1], {"analysis": chain[-1]}, ACCEPTED, chain))
 
     def test_succeeded_demo_run_without_result_is_never_measured(self) -> None:
         for result in (None, {}):

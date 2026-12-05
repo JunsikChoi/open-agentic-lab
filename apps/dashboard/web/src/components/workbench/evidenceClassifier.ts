@@ -181,7 +181,8 @@ function citationSummary(record: unknown): Obj | null {
 
 function citesSyntheticData(record: unknown): boolean {
   const summary = citationSummary(record)
-  return summary ? summary.evidence_class === 'demo' : hasSyntheticMarker(record)
+  if (!summary) return hasSyntheticMarker(record)
+  return summary.evidence_class === 'demo' || summary.synthetic === true || hasSyntheticMarker(summary)
 }
 
 /** A server-resolved summary of a succeeded measured-table record, or a full measured record. */
@@ -190,6 +191,7 @@ function citesMeasuredData(record: unknown, context: ClassifierContext): boolean
   if (!summary) return isMeasuredEmpiricalRecord(record, context)
   return (
     context.synthetic !== true &&
+    !citesSyntheticData(summary) &&
     summary.standing !== 'unresolved' &&
     summary.status === 'succeeded' &&
     inMeasuredTable(summary.kind, summary.evidence_class)

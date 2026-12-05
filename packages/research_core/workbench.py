@@ -467,6 +467,7 @@ def _record_summary(record: dict, standings: dict[str, str]) -> dict[str, Any]:
         "standing": standings.get(record["id"], "recorded"),
         "evidence_class": payload.get("evidence_class"),
         "status": payload.get("status") or payload.get("outcome"),
+        "synthetic": evidence._has_synthetic_marker(record),
     }
 
 

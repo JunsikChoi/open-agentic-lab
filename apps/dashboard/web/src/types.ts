@@ -467,6 +467,7 @@ export interface ClaimRecordSummary {
   standing: string
   evidence_class?: string | null
   status?: string | null
+  synthetic?: boolean
 }
 
 export interface StructuredClaim {

@@ -289,4 +289,19 @@ describe('malformed journal records classify conservatively without throwing', (
     for (let i = 0; i < 5000; i += 1) deep = [deep]
     expect(isUsableModelProposal(receipt('succeeded', deep))).toBe(false)
   })
+
+  it('summary carrying synthetic:true is classified synthetic_demo even with empirical evidence_class', () => {
+    const fixtureSummary = {
+      id: 'sum-fixture',
+      kind: 'run',
+      status: 'succeeded',
+      evidence_class: 'development_estimate',
+      standing: 'current_input',
+      synthetic: true,
+    }
+    expect(classifyClaimBasis({ evidence_ids: ['sum-fixture'] }, { 'sum-fixture': fixtureSummary })).toMatchObject({
+      basis: 'synthetic_demo',
+      measuredSupportingCount: 0,
+    })
+  })
 })
