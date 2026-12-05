@@ -1147,8 +1147,13 @@ def check_ui_raw_controls(root: Path, files: list[str], baseline: dict[str, int]
     return out
 
 
-def _is_ts_signature(code: str, paren_idx: int) -> bool:
-    """True when the balanced ``(...)`` starting at ``paren_idx`` is followed by a TS return type ``:`` or ``{``."""
+DECL_MEMBER_PREFIX = re.compile(
+    r"(?:^|[;{}])\s*(?:(?:export|declare|public|private|protected|readonly|abstract|static|async)\s+)*$"
+)
+
+
+def _is_ts_signature(code: str, match_start: int, paren_idx: int) -> bool:
+    """True when ``useFocusTrap(...)`` is a method/interface signature or method body, not a call."""
     depth = 0
     for idx in range(paren_idx, len(code)):
         ch = code[idx]
@@ -1158,7 +1163,9 @@ def _is_ts_signature(code: str, paren_idx: int) -> bool:
             depth -= 1
             if depth == 0:
                 tail = code[idx + 1:].lstrip()
-                return tail.startswith(":") or tail.startswith("{")
+                if tail.startswith("{"):
+                    return True
+                return tail.startswith(":") and bool(DECL_MEMBER_PREFIX.search(code[:match_start]))
     return False
 
 
@@ -1167,7 +1174,8 @@ def _calls_focus_trap(source: str) -> bool:
     ``function useFocusTrap(``, ``declare function useFocusTrap(`` or interface method signatures do not count."""
     code = strip_js_comments(source, blank_strings=True, blank_regexes=True)
     return any(
-        not FUNCTION_DECL_TAIL.search(code[:match.start()]) and not _is_ts_signature(code, match.end() - 1)
+        not FUNCTION_DECL_TAIL.search(code[:match.start()])
+        and not _is_ts_signature(code, match.start(), match.end() - 1)
         for match in FOCUS_TRAP_RE.finditer(code)
     )
 
