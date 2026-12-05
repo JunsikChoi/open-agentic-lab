@@ -30,6 +30,52 @@ LIMITATIONS = ("One development gauge and one scoring year. January has no obser
                "Missing observations, flow regulation and measurement uncertainty can affect errors. "
                "Independent basin performance and uncertainty have yet to be assessed.")
 
+# Retrieval provenance for the pinned development member (N19). These are literals on purpose: they are
+# cross-checked against workers._camels_worker in tests and kept out of the worker modules, whose source
+# SHA-256 is the accepted method identity. Printed by `camels-plan retrieval`; nothing here downloads.
+RECORD_ID = "21930882"
+ARCHIVE_URL = "https://zenodo.org/api/records/21930882/files/CAMELS-KR.zip/content"
+ARCHIVE_BYTES = 359_530_860
+ARCHIVE_MD5 = "5ffce545fc0b3b79d57382a33dc597ca"
+MEMBER_RANGE = (17_886_528, 17_960_349)  # inclusive HTTP byte range of the member's raw DEFLATE stream
+MEMBER_COMPRESSED_BYTES = 73_822
+MEMBER_COMPRESSED_SHA256 = "fd2d9007b5d57276039b90492502c036c328a70ae56f7060315fd9230d205d8d"
+MEMBER_COMPRESSION = "raw DEFLATE (zlib.decompress(data, -15))"
+PINNED_MEMBER_SHA256 = "646e7b1ef6c8d61b39679187925f8c83ca0392aa4fbc0476b2d29391ec80acde"
+PINNED_MEMBER_BYTES = 381_533
+LICENSE = "CC BY 4.0"
+LICENSE_URL = "https://creativecommons.org/licenses/by/4.0/"
+LICENSE_CHECKED_ON = "2026-11-28"
+FILE_MANIFEST_URL = "https://zenodo.org/api/records/21930882"
+DATA_GUIDE_URL = "https://zenodo.org/records/21930882/files/CAMELS_KR_Data_Description.pdf"
+LOCATION_ATTRIBUTES = "CAMELS-KR/CAMELS_KR_location_attributes.csv"
+GAUGE_INVENTORY = (
+    {"gauge": "1001620", "name": "Songgyegyo in Jeongseon", "basin": "Han", "basin_id": "100103",
+     "use": "development", "inventory": "https://www.kwater.or.kr/download/water/info_stat01.pdf"},
+    {"gauge": RESERVED_GAUGE, "name": "Docheongyo in Bonghwa", "basin": "Nakdong", "basin_id": "200107",
+     "use": "reserved", "inventory": "https://www.codil.or.kr/filebank/original/EC/OTKCEC220920/OTKCEC220920.pdf",
+     "inventory_table": "4-1-13"},
+)
+
+
+def retrieval() -> dict:
+    """The reproducible retrieval recipe for the development member (read-only; performs no download)."""
+    start, end = MEMBER_RANGE
+    return {
+        "source": SOURCE, "record_id": RECORD_ID, "version": "CAMELS-KR v1.1", "provider": PROVIDER,
+        "license": LICENSE, "license_url": LICENSE_URL, "license_checked_on": LICENSE_CHECKED_ON,
+        "file_manifest": FILE_MANIFEST_URL, "data_guide": DATA_GUIDE_URL,
+        "archive": {"url": ARCHIVE_URL, "bytes": ARCHIVE_BYTES, "md5": ARCHIVE_MD5},
+        "member": {"path": MEMBER, "bytes": PINNED_MEMBER_BYTES, "sha256": PINNED_MEMBER_SHA256},
+        "range_request": {"range": f"bytes={start}-{end}", "bytes": MEMBER_COMPRESSED_BYTES,
+                          "sha256": MEMBER_COMPRESSED_SHA256, "compression": MEMBER_COMPRESSION},
+        "fallback": "Download the full archive, verify its MD5, extract only the development member and "
+                    "verify its SHA-256. Keep the reserved member closed.",
+        "gauges": [dict(item) for item in GAUGE_INVENTORY],
+        "gauge_locations": LOCATION_ATTRIBUTES,
+        "network": "not_performed",
+    }
+
 
 def literature() -> dict:
     return {

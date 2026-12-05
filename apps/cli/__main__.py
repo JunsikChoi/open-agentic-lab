@@ -104,8 +104,9 @@ def parser() -> argparse.ArgumentParser:
     imp.add_argument("--input", type=Path, required=True)
     example = commands.add_parser("fixture-template", help="print an illustrative stage input as JSON")
     example.add_argument("stage", choices=workflow.EXAMPLE_INPUTS)
-    plan = commands.add_parser("camels-plan", help="print a proposed development pilot document for review")
-    plan.add_argument("stage", choices=("literature", "hypothesis"))
+    plan = commands.add_parser("camels-plan", help="print a proposed development pilot document for review, "
+                               "or the read-only source retrieval recipe")
+    plan.add_argument("stage", choices=("literature", "hypothesis", "retrieval"))
     prepare = commands.add_parser("camels-prepare", help="verify and store the pinned development gauge; report coverage")
     prepare.add_argument("--input", type=Path, required=True, help="original CAMELS-KR v1.1 gauge 1001620 CSV")
     reserved = commands.add_parser("camels-prepare-reserved",
@@ -268,6 +269,8 @@ def execute(args):
     if command == "fixture-template":
         return workflow.EXAMPLE_INPUTS[args.stage]
     if command == "camels-plan":
+        if args.stage == "retrieval":
+            return camels_pilot.retrieval()
         return camels_pilot.literature() if args.stage == "literature" else camels_pilot.hypothesis()
     if command == "stars-plan":
         return variable_stars_pilot.literature() if args.stage == "literature" else variable_stars_pilot.hypothesis()

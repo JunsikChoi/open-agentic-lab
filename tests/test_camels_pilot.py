@@ -582,3 +582,38 @@ class ReservedEvaluationTests(StudyCase):
                                        "method": "camels-eval-reserved", "confirm_reserved_once": True})
         self.assertEqual(status, 422)
         self.assertIn("already evaluated", refused["error"]["message"])
+
+
+class RetrievalProvenanceTests(unittest.TestCase):
+    """N19: the only reproducible retrieval recipe lives in code and agrees with the pinned worker."""
+
+    def test_constants_match_the_pinned_worker_member(self):
+        from workers import _camels_worker
+
+        # Compare against the worker module itself: PilotCase patches camels_kr, never this module.
+        self.assertEqual(camels_pilot.PINNED_MEMBER_SHA256, _camels_worker.MEMBER_SHA256)
+        self.assertEqual(camels_pilot.PINNED_MEMBER_BYTES, _camels_worker.MEMBER_BYTES)
+        record = camels_pilot.RECORD_ID
+        self.assertTrue(camels_pilot.SOURCE.endswith(f"zenodo.{record}"))
+        for url in (camels_pilot.ARCHIVE_URL, camels_pilot.FILE_MANIFEST_URL, camels_pilot.DATA_GUIDE_URL):
+            self.assertIn(f"/records/{record}", url)
+        start, end = camels_pilot.MEMBER_RANGE
+        self.assertEqual((start, end), (17886528, 17960349))
+        self.assertEqual(end - start + 1, camels_pilot.MEMBER_COMPRESSED_BYTES)
+        self.assertRegex(camels_pilot.MEMBER_COMPRESSED_SHA256, "^[0-9a-f]{64}$")
+        self.assertRegex(camels_pilot.ARCHIVE_MD5, "^[0-9a-f]{32}$")
+        self.assertEqual(camels_pilot.LICENSE, camels_pilot.manifest("2026-11-28")["license"])
+        self.assertEqual(camels_pilot.LICENSE_CHECKED_ON, "2026-11-28")
+        self.assertEqual([g["gauge"] for g in camels_pilot.GAUGE_INVENTORY], ["1001620", camels_pilot.RESERVED_GAUGE])
+        self.assertTrue(all(g["inventory"].startswith("https://") for g in camels_pilot.GAUGE_INVENTORY))
+
+    def test_cli_prints_the_recipe_without_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--data-dir", str(Path(tmp) / "lab"), "camels-plan", "retrieval"]), 0)
+        printed = json.loads(out.getvalue())
+        self.assertEqual(printed, camels_pilot.retrieval())
+        self.assertEqual(printed["network"], "not_performed")
+        self.assertEqual(printed["range_request"]["range"], "bytes=17886528-17960349")
+        self.assertEqual(printed["member"]["path"], camels_pilot.MEMBER)
