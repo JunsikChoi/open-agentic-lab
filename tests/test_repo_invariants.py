@@ -1436,8 +1436,11 @@ class CiGateTests(unittest.TestCase):  # N18
         self.assertIn("Alias", inv._server_classes(tree2, aliases))
         # N17: TS interface signature does not satisfy focus trap call, but ternary call does
         self.assertFalse(inv._calls_focus_trap("interface Hooks { useFocusTrap(): void }"))
+        self.assertFalse(inv._calls_focus_trap("interface Hooks { other(): void, useFocusTrap(): void }"))
+        self.assertFalse(inv._calls_focus_trap("interface Hooks {\n  other(): void\n  useFocusTrap(): void\n}"))
         self.assertTrue(inv._calls_focus_trap("useFocusTrap(ref, open);"))
         self.assertTrue(inv._calls_focus_trap("const result = enabled ? useFocusTrap(ref, open) : null;"))
+        self.assertTrue(inv._calls_focus_trap("const result = enabled ?\n  useFocusTrap(ref, open) : null;"))
 
 
 if __name__ == "__main__":

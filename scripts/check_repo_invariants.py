@@ -1148,7 +1148,7 @@ def check_ui_raw_controls(root: Path, files: list[str], baseline: dict[str, int]
 
 
 DECL_MEMBER_PREFIX = re.compile(
-    r"(?:^|[;{}])\s*(?:(?:export|declare|public|private|protected|readonly|abstract|static|async)\s+)*$"
+    r"(?:^|[;{},\n])\s*(?:(?:export|declare|public|private|protected|readonly|abstract|static|async)\s+)*$"
 )
 
 
@@ -1165,7 +1165,10 @@ def _is_ts_signature(code: str, match_start: int, paren_idx: int) -> bool:
                 tail = code[idx + 1:].lstrip()
                 if tail.startswith("{"):
                     return True
-                return tail.startswith(":") and bool(DECL_MEMBER_PREFIX.search(code[:match_start]))
+                if not tail.startswith(":"):
+                    return False
+                before = code[:match_start]
+                return not before.rstrip().endswith("?") and bool(DECL_MEMBER_PREFIX.search(before))
     return False
 
 
