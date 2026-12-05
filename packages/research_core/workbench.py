@@ -455,7 +455,8 @@ def _eligible_analysis_methods(store: Store, project: dict, accepted: dict) -> l
     return methods
 
 
-def _record_summary(record: dict, standings: dict[str, str]) -> dict[str, Any]:
+def _record_summary(record: dict, standings: dict[str, str],
+                    records: list[dict] | tuple[dict, ...] = ()) -> dict[str, Any]:
     payload = record["payload"]
     return {
         "id": record["id"],
@@ -467,7 +468,7 @@ def _record_summary(record: dict, standings: dict[str, str]) -> dict[str, Any]:
         "standing": standings.get(record["id"], "recorded"),
         "evidence_class": payload.get("evidence_class"),
         "status": payload.get("status") or payload.get("outcome"),
-        "synthetic": evidence._has_synthetic_marker(record),
+        "synthetic": evidence.is_synthetic_lineage({"record": record}, records),
     }
 
 
@@ -478,7 +479,7 @@ def workbench_claims(records: list[dict], active: dict, standings: dict[str, str
     for claim in evidence.normalize_claims(active.get("manuscript")):
         enriched = dict(claim)
         for key, target in (("evidence_ids", "evidence_records"), ("counter_evidence_ids", "counter_evidence_records")):
-            enriched[target] = [_record_summary(by_id[rid], standings) if rid in by_id
+            enriched[target] = [_record_summary(by_id[rid], standings, records) if rid in by_id
                                 else {"id": rid, "kind": None, "standing": "unresolved"}
                                 for rid in claim.get(key) or ()]
         claims.append(enriched)

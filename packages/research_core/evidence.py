@@ -340,18 +340,17 @@ def _measured(record: Mapping[str, Any], accepted: Mapping[str, Any]) -> bool:
 def _referenced(payload: Mapping[str, Any]) -> list[tuple[str, str]]:
     """Refs a record's lineage points at: its inputs and, for an evaluation, its development run.
 
-    When ``depends_on`` is present (not ``None``), it is authoritative for input refs and is not
-    merged with fallback ``inputs``/``hypothesis``/``data`` keys.
+    Matches ``_recorded_inputs`` precedence: ``depends_on`` is authoritative when present, else
+    ``inputs`` when present, else fallback ``hypothesis``/``data`` keys.
     """
     refs: list[Any] = []
-    depends = payload.get("depends_on")
-    if depends is not None:
-        if isinstance(depends, (list, tuple)):
-            refs.extend(depends)
+    for key in _LINEAGE_KEYS:
+        value = payload.get(key)
+        if value is not None:
+            if isinstance(value, (list, tuple)):
+                refs.extend(value)
+            break
     else:
-        items = payload.get("inputs")
-        if isinstance(items, (list, tuple)):
-            refs.extend(items)
         refs.extend(payload.get(key) for key in ("hypothesis", "data"))
     refs.extend(payload.get(key) for key in ("development_run", "analysis"))
     return [ref for ref in map(_ref, refs) if ref is not None]

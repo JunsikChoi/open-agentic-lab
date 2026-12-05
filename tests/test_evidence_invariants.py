@@ -581,32 +581,75 @@ class WorkbenchSummaryContractTests(unittest.TestCase):
                          ("run", "succeeded", "development_estimate", False))
         self.assertNotIn("payload", summary)
 
-    def test_citation_summary_marks_relabeled_fixture_method_synthetic(self) -> None:
+    def test_citation_summary_marks_relabeled_fixture_method_and_ancestor_synthetic(self) -> None:
         relabeled = _run(
-            rid="relabeled-fixture",
+            "relabeled-fixture",
             evidence_class="development_estimate",
             result={"method": {"id": "oal.fixture.mae"}, "metrics": {"mae": 0.7}},
         )
         summary = workbench._record_summary({**relabeled, "revision": 3}, {})
         self.assertTrue(summary["synthetic"])
 
-    def test_lineage_depends_on_ignores_fallback_inputs_and_exceeds_32_hops(self) -> None:
-        stale_demo = _run(rid="stale-demo", evidence_class="demo")
-        clean_run = _run(rid="clean-run")
-        clean_run["payload"]["inputs"] = [{"id": stale_demo["id"], "sha256": stale_demo["sha256"]}]
+        # Synthetic marker only in citation ancestry (depends_on -> fixture) must still set synthetic=True.
+        fixture_data = _record("fix-dat", "artifact", {
+            "stage": "data",
+            "content": {"kind": "demo", "identifier": FIXTURE_DATASET_ID, "sha256": FIXTURE_SHA256},
+        }, sha=FIXTURE_SHA256)
+        derived_run = {**_run("derived-run", evidence_class="development_estimate",
+                              depends_on=[_ref(HYPOTHESIS), _ref(fixture_data)]), "revision": 4}
+        manuscript = {
+            **_record("ms-1", "artifact", {
+                "stage": "manuscript",
+                "content": {"claims": [{
+                    "id": "claim-1", "text": "Derived from fixture.", "claim_type": "observational",
+                    "status": "supported", "evidence_ids": ["derived-run"], "counter_evidence_ids": [],
+                }]},
+            }),
+            "revision": 5,
+        }
+        journal = [{**HYPOTHESIS, "revision": 1}, {**fixture_data, "revision": 2}, derived_run, manuscript]
+        claims = workbench.workbench_claims(journal, {"manuscript": manuscript}, {"derived-run": "accepted"})
+        self.assertTrue(claims[0]["evidence_records"][0]["synthetic"])
+        clean_summary = workbench._record_summary({**DEV_RUN, "revision": 6}, {}, [*journal, {**DATA, "revision": 7}])
+        self.assertFalse(clean_summary["synthetic"])
+
+    def test_lineage_precedence_and_deep_chain_exceeds_32_hops(self) -> None:
+        stale_demo = _run("stale-demo", evidence_class="demo")
+        stale_demo["sha256"] = "d" * 64
+        clean_run = _run("clean-run")
+        clean_run["sha256"] = "c" * 64
+        clean_run["payload"]["inputs"] = [_ref(stale_demo)]
         self.assertTrue(is_measured_evidence_record(clean_run, ACTIVE, ACCEPTED, [stale_demo, clean_run]))
 
-        # 35-hop ancestor chain ending at a demo record must still be detected (no 32-hop cutoff).
-        demo_root = _run(rid="hop-0", evidence_class="demo")
+        # Legacy ancestor with inputs=[clean_source] (depends_on absent) must ignore fallback data ref.
+        clean_source = _record("src-1", "artifact", {"stage": "data", "content": {"kind": "observational"}},
+                               sha="a" * 64)
+        legacy_data = _record("dat-legacy", "artifact", {
+            "stage": "data",
+            "inputs": [_ref(clean_source)],
+            "data": _ref(stale_demo),
+            "content": {"kind": "observational", "identifier": "camels-kr.v1", "sha256": "2" * 64},
+        }, sha="b" * 64)
+        legacy_descendant = _run("legacy-desc", pinned=(HYPOTHESIS, legacy_data))
+        legacy_descendant["sha256"] = "e" * 64
+        legacy_accepted = {"hypothesis": HYPOTHESIS, "data": legacy_data, "analysis": legacy_descendant}
+        self.assertTrue(is_measured_evidence_record(
+            legacy_descendant, legacy_accepted, legacy_accepted,
+            [stale_demo, clean_source, legacy_data, legacy_descendant],
+        ))
+
+        # 35-hop ancestor chain with distinct (id, sha256) pairs ending at a demo record must be detected.
+        demo_root = _run("hop-0", evidence_class="demo")
+        demo_root["sha256"] = f"{0:064x}"
         chain = [demo_root]
         prev = demo_root
         for hop in range(1, 36):
-            node = _run(
-                rid=f"hop-{hop}",
-                depends_on=[{"id": prev["id"], "sha256": prev["sha256"]}],
-            )
+            node = _run(f"hop-{hop}", depends_on=[_ref(prev)])
+            node["sha256"] = f"{hop:064x}"
             chain.append(node)
             prev = node
+        self.assertEqual(len({(item["id"], item["sha256"]) for item in chain}), 36)
+        self.assertEqual(len(evidence.lineage_records(chain[-1], {}, {}, chain)), 36)
         self.assertTrue(is_synthetic_lineage({"analysis": chain[-1]}, chain))
         self.assertFalse(is_measured_evidence_record(chain[-1], {"analysis": chain[-1]}, ACCEPTED, chain))
 
