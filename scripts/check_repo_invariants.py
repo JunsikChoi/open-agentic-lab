@@ -230,55 +230,22 @@ FOCUS_TRAP_RE = re.compile(r"\buseFocusTrap\s*\(")
 FUNCTION_DECL_TAIL = re.compile(r"\bfunction\s*\*?\s*$")
 TYPOGRAPHY_REQUIRED = (re.compile(r"word-break\s*:\s*keep-all"), re.compile(r"tabular-nums"))
 
-# N20 — tracked Markdown allowlist with byte ceilings (Stage 2: exact current size; Stage 4 tightens).
+# N20 — tracked Markdown allowlist with tight byte ceilings (ratcheted from 35 files / 275,560 B
+# to 4 root files after blinded ablation proved larger text sets failed the +2.0 pt median rule).
 REQUIRED_DOCS = ("README.md", "AGENTS.md", "SECURITY.md", "CONTRIBUTING.md", "LICENSE")
 DOC_BUDGET: dict[str, int] = {
-    "AGENTS.md": 3762,
-    "CONTRIBUTING.md": 3478,
-    "DESIGN.md": 13664,
-    "README.md": 8844,
-    "SECURITY.md": 2926,
-    "apps/api/README.md": 840,
-    "apps/dashboard/README.md": 5785,
-    "apps/portal/README.md": 1751,
-    "catalog/README.md": 3439,
-    "docs/AGENT_ROLES.md": 13226,
-    "docs/ARCHITECTURE.md": 6944,
-    "docs/ASTRA_HANDOFF.md": 8902,
-    "docs/CAMELS_KR_PILOT.md": 11530,
-    "docs/COMMUNITY_PORTAL.md": 22179,
-    "docs/DASHBOARD.md": 46843,
-    "docs/DISCOVERY_ENGINE.md": 14333,
-    "docs/IMPLEMENTATION_PLAN.md": 12834,
-    "docs/LOCAL_WORKFLOW.md": 8255,
-    "docs/METADATA_LOOKUP.md": 4676,
-    "docs/ODS_CI_PATCH_PROPOSAL.md": 4628,
-    "docs/PUBLICATION.md": 6329,
-    "docs/RESEARCH_PROTOCOL.md": 25043,
-    "docs/ROADMAP.md": 3110,
-    "docs/VARIABLE_STARS_PILOT.md": 10724,
-    "docs/decisions/0001-local-foundation.md": 3331,
-    "docs/decisions/0002-bounded-metadata.md": 1298,
-    "docs/decisions/0003-local-models.md": 1594,
-    "docs/decisions/0004-interactive-dashboard.md": 2151,
-    "docs/decisions/0005-domains-discovery-providers.md": 9132,
-    "docs/decisions/0006-design-system-ods.md": 4741,
-    "examples/README.md": 1425,
-    "packages/discovery/README.md": 1069,
-    "packages/providers/README.md": 1378,
-    "packages/research_core/README.md": 2915,
-    "workers/README.md": 2481,
+    "AGENTS.md": 900,
+    "CONTRIBUTING.md": 400,
+    "README.md": 900,
+    "SECURITY.md": 600,
 }
 AGENT_FILE_RE = re.compile(
     r"(?:^|/)(?:CLAUDE\.md|GEMINI\.md|[^/]*SKILL[^/]*|\.cursor[^/]*|[^/]*\.mdc|copilot-instructions[^/]*)(?:/|$)",
     re.I,
 )
 
-# N21
-LEGACY_KNOWN_BROKEN_REFS: set[tuple[str, str]] = {
-    ("docs/VARIABLE_STARS_PILOT.md", "#integration-pending"),
-    ("docs/DASHBOARD.md", "tests.test_dashboard_languages"),
-}
+# N21 — zero legacy broken references allowed.
+LEGACY_KNOWN_BROKEN_REFS: set[tuple[str, str]] = set()
 # Link text may wrap onto following lines but not across a blank line (a paragraph break).
 MD_LINK_RE = re.compile(r"!?\[(?:[^\[\]\n]|\n(?!\s*\n)|\[[^\[\]]*\])*\]\(\s*(<[^>\n]*>|[^)\s]+)"
                         r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
