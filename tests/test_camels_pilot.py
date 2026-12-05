@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from apps.cli.__main__ import main
-from packages.research_core import camels_pilot, workflow
+from packages.research_core import camels_pilot, evidence, workflow
 from packages.research_core.store import Conflict, LabError, Store
 from packages.research_core.workbench import project_workbench
 from tests.test_camels_worker import RESERVED, SAMPLE
@@ -508,6 +508,31 @@ class ReservedEvaluationTests(StudyCase):
         self.evaluate(other, request_id="other")
         self.assertEqual(self.store.records(other["id"])[-1]["payload"]["lab_prior_uses"],
                          [{"project_id": pid, "record_id": record["id"]}])
+
+    def test_canonical_classifier_accepts_the_real_empirical_journal(self):
+        self.prepare_reserved()
+        project = self.reviewed_run(runs=2)
+        pid = project["id"]
+        project = self.evaluate(project)
+        records = self.store.records(pid)
+        active, accepted = workflow.current_artifacts(records), workflow.accepted_inputs(records)
+        runs = [r for r in records if r["kind"] == "run"]
+        evaluation = records[-1]
+        self.assertEqual(len(runs), 2)
+        self.assertFalse(evidence.is_synthetic_lineage(active, records))
+        for record in (*runs, evaluation):  # a repeat on identical pinned inputs also qualifies
+            self.assertTrue(evidence.is_measured_evidence_record(record, active, accepted, records), record["id"])
+        project = workflow.revise(self.store, pid, project["revision"], "reopen", "test", "data", "Reopen")
+        manifest = self.cli("camels-prepare", "--input", str(self.raw))["manifest"]
+        project = workflow.submit(self.store, pid, project["revision"], "data-again", "test",
+                                  manifest | {"quality_limits": f"{manifest['quality_limits']} Re-reviewed."})
+        workflow.decide(self.store, pid, project["revision"], "g3-again", "test", "accepted", "Re-reviewed",
+                        "not_evaluated")
+        records = self.store.records(pid)
+        active, accepted = workflow.current_artifacts(records), workflow.accepted_inputs(records)
+        self.assertNotIn("analysis", accepted)
+        for record in runs:  # runs on the discarded inputs no longer pin the accepted data
+            self.assertFalse(evidence.is_measured_evidence_record(record, active, accepted, records), record["id"])
 
     def test_failed_attempt_is_recorded_and_may_be_retried(self):
         self.prepare_reserved()

@@ -1153,7 +1153,7 @@ class ApiSurfaceTests(ApiCase):  # N12
     def test_api_routes_snapshot(self) -> None:
         for function, pinned in (("route_get", GET_ROUTES), ("route_post", POST_ROUTES)):
             found, other = route_uses(function)
-            self.assertEqual(found, sorted(pinned), f"{function}: public API changed; update snapshot + ADR")
+            self.assertEqual(found, sorted(pinned), f"{function}: public API changed; update snapshot")
             self.assertEqual(other, sorted(OTHER_PATH_USES[function]),
                              f"{function}: unrecognised path dispatch; extract it as a route or pin it")
 

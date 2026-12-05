@@ -3,8 +3,6 @@
 This module is independent of the CAMELS-KR pilot. It prepares operator-supplied light-curve CSVs
 under content-addressed names in the private lab, proposes editable review documents, checks that an
 approved protocol and manifest match the installed method, and runs the isolated worker.
-
-Wiring into the workflow, API and CLI is a separate integration step; see docs/VARIABLE_STARS_PILOT.md.
 """
 from __future__ import annotations
 
