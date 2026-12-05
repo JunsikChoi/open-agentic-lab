@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { LabRecord } from '../../../types'
+import type { ClaimRecordSummary, LabRecord } from '../../../types'
 import {
   classifyClaimBasis,
   classifyWorkbenchRecord,
@@ -71,6 +71,33 @@ describe('T2-1 measured table: only succeeded, non-synthetic, closed (kind, evid
     expect(classifyWorkbenchRecord(record) === 'empirical_measured').toBe(expected)
   })
 
+  it.each<[string, LabRecord, boolean]>([
+    ['reserved evaluation without development_run', reserved('succeeded', { development_run: undefined }), false],
+    ['reserved evaluation with empty development_run', reserved('succeeded', { development_run: {} }), false],
+    ['reserved evaluation with blank ref ids', reserved('succeeded', { development_run: { id: ' ', sha256: '' } }), false],
+    ['reserved evaluation with string development_run', reserved('succeeded', { development_run: 'run-1' }), false],
+    ['reserved evaluation with id-only ref', reserved('succeeded', { development_run: { id: 'run-1' } }), false],
+    ['reserved evaluation with full ref', reserved('succeeded'), true],
+  ])('audit #1: %s', (_name, record, expected) => {
+    expect(isMeasuredEmpiricalRecord(record)).toBe(expected)
+    expect(classifyWorkbenchRecord(record) === 'empirical_measured').toBe(expected)
+  })
+
+  const stars = { template_mae: 0.21, null_baseline_mae: 0.35, median_phase_correlation: null }
+  it.each<[string, unknown, boolean]>([
+    ['variable-stars metrics with null correlation', stars, true],
+    ['only null metrics', { median_phase_correlation: null }, false],
+    ['null beside NaN', { a: null, b: Number.NaN }, false],
+    ['null beside Infinity', { a: null, b: Number.POSITIVE_INFINITY }, false],
+    ['JSON-parsed 1e400 overflows to Infinity', JSON.parse('{"mae": 1.0, "n": 1e400}'), false],
+    ['null beside boolean', { a: null, b: true }, false],
+    ['null beside string', { a: null, b: '1' }, false],
+    ['finite beside nested object', { a: 1, b: { c: 1 } }, false],
+    ['undefined metric', { a: 1, b: undefined }, false],
+  ])('audit #3: %s', (_name, metrics, expected) => {
+    expect(isMeasuredEmpiricalRecord(run({ result: { metrics, method: CAMELS } }))).toBe(expected)
+  })
+
   it('a synthetic study never yields measured records', () => {
     expect(isMeasuredEmpiricalRecord(run(), { synthetic: true })).toBe(false)
     expect(classifyWorkbenchRecord(run(), { synthetic: true })).toBe('synthetic_demo')
@@ -85,6 +112,11 @@ describe('T2-2 failed/pending demo runs and failed reserved evaluations are inco
     ['failed reserved evaluation', reserved('failed'), 'attempt_incomplete'],
     ['failed empirical run', run({ status: 'failed' }), 'attempt_incomplete'],
     ['succeeded run with unknown class', run({ evidence_class: 'mystery' }), 'unclassified'],
+    ['audit #7: succeeded demo run without result', rec('demo-2', 'run', { actor: 'op', status: 'succeeded', evidence_class: 'demo' }), 'attempt_incomplete'],
+    ['audit #7: succeeded demo run with empty result', rec('demo-3', 'run', { actor: 'op', status: 'succeeded', evidence_class: 'demo', result: {} }), 'attempt_incomplete'],
+    ['audit #7: succeeded demo run with null result', rec('demo-4', 'run', { actor: 'op', status: 'succeeded', evidence_class: 'demo', result: null }), 'attempt_incomplete'],
+    ['audit #7: succeeded demo reserved evaluation without result', rec('demo-5', 'reserved_evaluation', { actor: 'op', status: 'succeeded', evidence_class: 'demo' }), 'attempt_incomplete'],
+    ['audit #7: succeeded run in synthetic-marked data without result', rec('demo-6', 'run', { actor: 'op', status: 'succeeded', evidence_class: 'development_estimate', dataset_sha256: FIXTURE_SHA256 }), 'attempt_incomplete'],
   ])('%s → %s', (_name, record, expected) => {
     expect(classifyWorkbenchRecord(record)).toBe(expected)
   })
@@ -96,6 +128,11 @@ describe('T2-3 operator-entered reproduction reports stay reproduction reports',
     expect(classifyWorkbenchRecord(report)).toBe('reproduction_report')
     expect(isMeasuredEmpiricalRecord(report)).toBe(false)
     expect(report.payload.outcome).toBe(outcome)
+  })
+
+  it('audit #7: a synthetic study run without result is incomplete, not a completed demo', () => {
+    expect(classifyWorkbenchRecord(run({ result: undefined }), { synthetic: true })).toBe('attempt_incomplete')
+    expect(classifyWorkbenchRecord(run(), { synthetic: true })).toBe('synthetic_demo')
   })
 
   it('relabeled reproduction report is still not measured', () => {
@@ -120,12 +157,18 @@ describe('T2-3 operator-entered reproduction reports stay reproduction reports',
   })
 })
 
-describe('T2-4 provider receipts: only succeeded, non-blank output is a model proposal', () => {
-  const text = { hypothesis: 'Monthly median beats persistence.' }
+describe('T2-4 provider receipts: only succeeded, non-blank output.suggestion is a model proposal', () => {
+  const text = { suggestion: 'Monthly median beats persistence.' }
   it.each<[string, LabRecord, boolean]>([
     ['valid suggestion', receipt('succeeded', text), true],
-    ['nested non-blank leaf', receipt('succeeded', { items: [{ t: '' }, { t: 'x' }] }), true],
-    ['plain string', receipt('succeeded', 'A suggestion'), true],
+    ['explicit suggestion string', rec('prv-2', 'provider_run', { status: 'succeeded', output: null, suggestion: 'Use the median.' }), true],
+    ['audit #5: blank suggestion beside error text', receipt('succeeded', { suggestion: '', error: 'output unavailable' }), false],
+    ['audit #5: error text only', receipt('succeeded', { error: 'output unavailable' }), false],
+    ['audit #5: metadata text, no suggestion', receipt('succeeded', { hypothesis: 'x', model: 'm' }), false],
+    ['audit #5: nested leaf instead of suggestion', receipt('succeeded', { items: [{ t: '' }, { t: 'x' }] }), false],
+    ['audit #5: plain string output', receipt('succeeded', 'A suggestion'), false],
+    ['audit #5: suggestion is an object', receipt('succeeded', { suggestion: { text: 'y' } }), false],
+    ['audit #5: whitespace suggestion', receipt('succeeded', { suggestion: ' \n' }), false],
     ['empty dict', receipt('succeeded', {}), false],
     ['null output', receipt('succeeded', null), false],
     ['empty string', receipt('succeeded', ''), false],
@@ -172,6 +215,47 @@ describe('T2-5 claim basis: synthetic contamination, measured sides and accurate
 
   it('synthetic study context always wins', () => {
     expect(classifyClaimBasis({ evidence_ids: ['m1'] }, byId, { synthetic: true }).basis).toBe('synthetic_demo')
+  })
+
+  const summary = (id: string, fields: Partial<ClaimRecordSummary>): ClaimRecordSummary => ({
+    id, kind: 'run', standing: 'accepted', ...fields,
+  })
+  const summaries = new Map<string, unknown>([
+    ['s-measured', summary('s-measured', { status: 'succeeded', evidence_class: 'development_estimate' })],
+    ['s-reserved', summary('s-reserved', { kind: 'reserved_evaluation', status: 'succeeded', evidence_class: 'independent_evaluation' })],
+    ['s-demo', summary('s-demo', { status: 'succeeded', evidence_class: 'demo' })],
+    ['s-demo-failed', summary('s-demo-failed', { status: 'failed', evidence_class: 'demo' })],
+    ['s-failed', summary('s-failed', { status: 'failed', evidence_class: 'development_estimate' })],
+    ['s-swapped', summary('s-swapped', { kind: 'reserved_evaluation', status: 'succeeded', evidence_class: 'development_estimate' })],
+    ['s-repro', summary('s-repro', { kind: 'reproduction_report', status: 'reproduced', evidence_class: 'reproduction_report' })],
+    ['s-unresolved', { id: 's-unresolved', kind: null, standing: 'unresolved' }],
+    ['s-unresolved-run', summary('s-unresolved-run', { standing: 'unresolved', status: 'succeeded', evidence_class: 'development_estimate' })],
+    ['s-bad-payload', { id: 's-bad-payload', kind: 'run', status: 'succeeded', evidence_class: 'development_estimate', payload: 'x' }],
+    ['m1', byId.get('m1')],
+    ['d-ok', byId.get('d-ok')],
+  ])
+
+  it.each<[string, Record<string, unknown>, Record<string, number | string>]>([
+    ['audit #6: measured summary', { evidence_ids: ['s-measured'] }, { basis: 'measured', measuredSupportingCount: 1 }],
+    ['audit #6: measured reserved summary on counter side', { counter_evidence_ids: ['s-reserved'] }, { basis: 'measured', measuredCounterCount: 1 }],
+    ['audit #6: demo summary', { evidence_ids: ['s-demo'] }, { basis: 'synthetic_demo', measuredSupportingCount: 0 }],
+    ['audit #6: failed demo summary contaminates', { evidence_ids: ['s-measured', 's-demo-failed'] }, { basis: 'synthetic_demo' }],
+    ['audit #6: demo summary mixed with measured full record', { evidence_ids: ['m1'], counter_evidence_ids: ['s-demo'] }, { basis: 'synthetic_demo', measuredSupportingCount: 0 }],
+    ['audit #6: demo full record mixed with measured summary', { evidence_ids: ['s-measured', 'd-ok'] }, { basis: 'synthetic_demo' }],
+    ['audit #6: measured summary and full record', { evidence_ids: ['s-measured', 'm1'] }, { basis: 'measured', measuredSupportingCount: 2 }],
+    ['audit #6: failed summary', { evidence_ids: ['s-failed'] }, { basis: 'unmeasured' }],
+    ['audit #6: swapped kind/class summary', { evidence_ids: ['s-swapped'] }, { basis: 'unmeasured' }],
+    ['audit #6: reproduction summary only', { evidence_ids: ['s-repro'] }, { basis: 'unmeasured', reproductionReportCount: 1 }],
+    ['audit #6: unresolved summaries', { evidence_ids: ['s-unresolved', 's-unresolved-run'] }, { basis: 'unmeasured', supportingCount: 2 }],
+    ['audit #6: malformed payload is not treated as a summary', { evidence_ids: ['s-bad-payload'] }, { basis: 'unmeasured' }],
+  ])('%s', (_name, claim, expected) => {
+    expect(classifyClaimBasis(claim, summaries)).toMatchObject(expected)
+  })
+
+  it('audit #6: measured summaries in a synthetic study stay synthetic', () => {
+    expect(classifyClaimBasis({ evidence_ids: ['s-measured'] }, summaries, { synthetic: true })).toMatchObject({
+      basis: 'synthetic_demo', measuredSupportingCount: 0,
+    })
   })
 
   it('accepts a plain object lookup', () => {

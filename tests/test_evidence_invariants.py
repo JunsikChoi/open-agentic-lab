@@ -21,8 +21,10 @@ from packages.research_core.evidence import (
     reproduction_matches_claim_side,
     validate_claim_digest_pins,
 )
+from packages.research_core import workbench, workflow
 from packages.research_core.protocol import DEMO_SHA256
 from packages.research_core.workflow import accepted_inputs, current_artifacts
+from tests import test_camels_pilot as pilot_tests
 from tests import test_workflow as workflow_tests
 
 
@@ -82,7 +84,7 @@ class MeasuredEvidenceTests(unittest.TestCase):
             ("accepted development run", DEV_RUN, True),
             ("repeat on identical pinned inputs", _run("run-2"), True),
             ("independent evaluation run", _run("run-3", evidence_class="independent_evaluation"), True),
-            ("explicit hypothesis/data refs", _run("run-4", depends_on=[], hypothesis=_ref(HYPOTHESIS),
+            ("explicit hypothesis/data refs", _run("run-4", depends_on=None, hypothesis=_ref(HYPOTHESIS),
                                                    data=_ref(DATA)), True),
             ("inputs list instead of depends_on", _run("run-5", depends_on=None,
                                                        inputs=[_ref(HYPOTHESIS), _ref(DATA)]), True),
@@ -96,6 +98,53 @@ class MeasuredEvidenceTests(unittest.TestCase):
         for name, record, expected in cases:
             with self.subTest(name):
                 self.assertMeasured(record, expected)
+
+    def test_depends_on_is_authoritative_and_never_merged_with_fallback_refs(self) -> None:
+        """Audit #1: a discarded ref in ``depends_on`` cannot be papered over by ``inputs`` or explicit refs."""
+        current = [_ref(HYPOTHESIS), _ref(DATA)]
+        stale = [_ref(HYPOTHESIS), _ref(OLD_DATA)]
+        cases = [
+            ("stale depends_on, current inputs", _run(pinned=(HYPOTHESIS, OLD_DATA), inputs=current), False),
+            ("stale depends_on, current explicit refs", _run(pinned=(HYPOTHESIS, OLD_DATA),
+                                                             hypothesis=_ref(HYPOTHESIS), data=_ref(DATA)), False),
+            ("empty depends_on, current inputs", _run(depends_on=[], inputs=current), False),
+            ("empty depends_on, current explicit refs", _run(depends_on=[], hypothesis=_ref(HYPOTHESIS),
+                                                             data=_ref(DATA)), False),
+            ("malformed depends_on, current inputs", _run(depends_on={"id": "x"}, inputs=current), False),
+            ("extra discarded ref in depends_on", _run(depends_on=[*current, _ref(OLD_DATA)]), False),
+            ("stale inputs, no depends_on", _run(depends_on=None, inputs=stale), False),
+            ("stale inputs, current explicit refs", _run(depends_on=None, inputs=stale,
+                                                         hypothesis=_ref(HYPOTHESIS), data=_ref(DATA)), False),
+            ("current depends_on, stale inputs ignored", _run(inputs=stale), True),
+            ("current inputs alone", _run(depends_on=None, inputs=current), True),
+        ]
+        for name, record, expected in cases:
+            with self.subTest(name):
+                self.assertMeasured(record, expected)
+
+    def test_nullable_metrics_and_overflowing_ints(self) -> None:
+        """Audit #3: ``None`` beside a finite metric is valid (variable-stars emits it); huge ints never raise."""
+        stars = {"template_mae": 0.21, "null_baseline_mae": 0.35, "median_phase_correlation": None}
+        cases = [
+            ("variable-stars metrics with null correlation", _run(result={"metrics": stars}), True),
+            ("only null metrics", _run(result={"metrics": {"median_phase_correlation": None}}), False),
+            ("null beside NaN", _run(result={"metrics": {"a": None, "b": float("nan")}}), False),
+            ("null beside infinity", _run(result={"metrics": {"a": None, "b": float("inf")}}), False),
+            ("null beside boolean", _run(result={"metrics": {"a": None, "b": True}}), False),
+            ("null beside string", _run(result={"metrics": {"a": None, "b": "1"}}), False),
+            ("finite beside nested dict", _run(result={"metrics": {"a": 1.0, "b": {"c": 1}}}), False),
+            ("finite beside NaN", _run(result={"metrics": {"a": 1.0, "b": float("nan")}}), False),
+            ("overflowing int", _run(result={"metrics": {"n": 10**400}}), False),
+            ("overflowing int beside finite", _run(result={"metrics": {"mae": 1.0, "n": 10**400}}), False),
+            ("ordinary int", _run(result={"metrics": {"n": 12}}), True),
+        ]
+        for name, record, expected in cases:
+            with self.subTest(name):
+                self.assertMeasured(record, expected)
+        for metrics, expected in ((stars, True), ({"nse": 10**400}, False), ({"a": None}, False),
+                                  ({"a": None, "b": float("nan")}, False)):
+            with self.subTest(reproduction=metrics):
+                self.assertIs(reproduction_matches_claim_side(_repro("reproduced", metrics), "supporting"), expected)
 
     def test_missing_metrics_status_or_attribution_is_rejected(self) -> None:
         cases = [
@@ -141,6 +190,12 @@ class MeasuredEvidenceTests(unittest.TestCase):
             ("accepted run not a development estimate", _reserved(indep_dev),
              {**ACCEPTED, "analysis": indep_dev}, False),
             ("no accepted analysis", _reserved(), {"hypothesis": HYPOTHESIS, "data": DATA}, False),
+            ("missing development_run", _record("res-2", "reserved_evaluation", {
+                "actor": "operator", "evidence_class": "independent_evaluation", "status": "succeeded",
+                "result": {"metrics": {"nse": 0.55}}}), ACCEPTED, False),
+            ("empty development_run", _record("res-3", "reserved_evaluation", {
+                "actor": "operator", "evidence_class": "independent_evaluation", "status": "succeeded",
+                "development_run": {}, "result": {"metrics": {"nse": 0.55}}}), ACCEPTED, False),
         ]
         for name, record, accepted, expected in cases:
             with self.subTest(name):
@@ -159,8 +214,11 @@ class SyntheticLineageTests(unittest.TestCase):
             return _record("dat-1", "artifact", {"stage": "data", "content": {"kind": "observational", **content}})
 
         relabeled_run = _run(result={"metrics": {"prediction_mae": 0.4}, "method": {"id": "oal.fixture.mae"}})
-        manifest_run = _run(result={"metrics": {"mae": 0.4}, "manifest": {"identifier": "oal.demo.v1"}})
-        digest_run = _run(result={"metrics": {"mae": 0.4}, "dataset_sha256": FIXTURE_SHA256})
+        manifest_run = _run("run-m", result={"metrics": {"mae": 0.4}, "manifest": {"identifier": "oal.demo.v1"}})
+        digest_run = _run("run-d", result={"metrics": {"mae": 0.4}, "dataset_sha256": FIXTURE_SHA256})
+
+        def validation_of(run: dict[str, Any]) -> dict[str, Any]:  # an active record referencing ``run``
+            return _record("val-1", "artifact", {"stage": "validation", "depends_on": [_ref(run)]})
         cases = [
             ("fixture digest relabeled observational", {"data": relabeled_data(sha256=FIXTURE_SHA256)}, ()),
             ("fixture identifier", {"data": relabeled_data(identifier=FIXTURE_DATASET_ID)}, ()),
@@ -169,8 +227,9 @@ class SyntheticLineageTests(unittest.TestCase):
             ("illustrative study", {"hypothesis": _record("h", "artifact", {
                 "content": {"study_type": "illustrative"}})}, ()),
             ("fixture method on an empirical-class run", {"analysis": relabeled_run}, ()),
-            ("fixture manifest only in referenced records", {}, (manifest_run,)),
-            ("fixture digest in run result", {}, (digest_run,)),
+            ("fixture manifest only in referenced records", {"validation": validation_of(manifest_run)},
+             (manifest_run,)),
+            ("fixture digest in referenced run result", {"validation": validation_of(digest_run)}, (digest_run,)),
             ("demo evidence class", {"analysis": _run(evidence_class="demo")}, ()),
         ]
         for name, active, records in cases:
@@ -178,6 +237,16 @@ class SyntheticLineageTests(unittest.TestCase):
                 self.assertTrue(is_synthetic_lineage({**ACTIVE, **active}, records))
                 candidate = (records[0] if records else _run("run-x"))
                 self.assertFalse(is_measured_evidence_record(candidate, {**ACTIVE, **active}, ACCEPTED, records))
+
+    def test_unreferenced_journal_history_is_not_scanned(self) -> None:
+        """Audit #2: a demo record in the journal that no current record references is history."""
+        old_demo = _run("run-demo", evidence_class="demo", pinned=(OLD_HYPOTHESIS, OLD_DATA),
+                        result={"metrics": {"mae": 0.4}, "manifest": {"identifier": FIXTURE_DATASET_ID}})
+        journal = [OLD_HYPOTHESIS, OLD_DATA, old_demo, HYPOTHESIS, DATA, DEV_RUN]
+        self.assertFalse(is_synthetic_lineage(ACTIVE, journal))
+        self.assertTrue(is_synthetic_lineage({**ACTIVE, "analysis": old_demo}, journal))
+        superseding = _run("run-2", supersedes=_ref(old_demo))  # ``supersedes`` is not lineage
+        self.assertFalse(is_synthetic_lineage({**ACTIVE, "analysis": superseding}, journal))
 
     def test_relabeled_fixture_run_alone_is_not_measured(self) -> None:
         run = _run(result={"metrics": {"prediction_mae": 0.4}, "method": {"id": "oal.fixture.mae"}})
@@ -192,6 +261,26 @@ class SyntheticLineageTests(unittest.TestCase):
         fixture_dev = _run(result={"metrics": {"mae": 0.4}, "method": {"id": "oal.fixture.mae"}})
         self.assertFalse(is_measured_evidence_record(_reserved(fixture_dev), {},
                                                      {**ACCEPTED, "analysis": fixture_dev}))
+
+    def test_unrelated_superseded_demo_history_does_not_taint_current_run(self) -> None:
+        """Audit #2: only the candidate's lineage is scanned, not every record in the journal."""
+        old_demo = _run("run-demo", evidence_class="demo", pinned=(OLD_HYPOTHESIS, OLD_DATA),
+                        result={"metrics": {"prediction_mae": 0.4}, "method": {"id": "oal.fixture.mae"}})
+        current = _run("run-2", supersedes=_ref(old_demo))
+        journal = [OLD_HYPOTHESIS, OLD_DATA, old_demo, HYPOTHESIS, DATA, DEV_RUN, current, _reserved()]
+        for record in (DEV_RUN, current, _reserved()):
+            with self.subTest(record["id"]):
+                self.assertTrue(is_measured_evidence_record(record, ACTIVE, ACCEPTED, journal))
+        self.assertEqual(evidence.lineage_records(current, {}, {}, journal), [current, HYPOTHESIS, DATA])
+        # A demo record the candidate's lineage actually references still taints it.
+        fixture_dev = _run("run-fx", result={"metrics": {"mae": 0.4}, "manifest": {"identifier": FIXTURE_DATASET_ID}})
+        evaluation = _reserved(fixture_dev)
+        self.assertFalse(is_measured_evidence_record(evaluation, {}, {**ACCEPTED, "analysis": DEV_RUN},
+                                                     [fixture_dev, evaluation]))
+        self.assertIn(fixture_dev, evidence.lineage_records(evaluation, {}, {}, [fixture_dev]))
+        fixture_data = _record("dat-fx", "artifact", {"content": {"sha256": FIXTURE_SHA256}})
+        run = _run("run-fd", depends_on=[_ref(HYPOTHESIS), _ref(DATA), _ref(fixture_data)])
+        self.assertIn(fixture_data, evidence.lineage_records(run, {}, {}, [fixture_data]))
 
     def test_empirical_lineage_is_not_synthetic(self) -> None:
         self.assertFalse(is_synthetic_lineage(ACTIVE, [DEV_RUN, _reserved()]))
@@ -342,7 +431,32 @@ class DigestPinTests(unittest.TestCase):
                 found = validate_claim_digest_pins(self.CLAIMS, pins, records)  # type: ignore[arg-type]
                 self.assertTrue(found)
                 self.assertTrue(all(set(e) == {"claim_id", "side", "record_id", "reason"} for e in found))
-        self.assertEqual(validate_claim_digest_pins(None, self.VALID, self.RECORDS), [])  # type: ignore[arg-type]
+
+    def test_malformed_claims_citations_and_blank_digests_are_reported(self) -> None:
+        """Audit #4: never silently pass a malformed claim list, citation list or blank digest."""
+        malformed = {("", "", "", "malformed_claims")}
+        for claims in (None, {"id": "claim-1", "evidence_ids": ["run-1"]}, "claim-1", 7):
+            with self.subTest(claims=claims):
+                found = validate_claim_digest_pins(claims, self.VALID, self.RECORDS)  # type: ignore[arg-type]
+                self.assertEqual({(e["claim_id"], e["side"], e["record_id"], e["reason"]) for e in found}, malformed)
+        for value in (False, 0, "", "run-1", {"run-1": 1}, None):
+            with self.subTest(citations=value):
+                self.assertEqual(self.reasons({}, claims=[{"id": "c", "counter_evidence_ids": value}]),
+                                 {("c", "counter", "", "malformed_citations")})
+        for value in ([""], ["  "], [False], [None]):
+            with self.subTest(record_ids=value):
+                self.assertEqual(self.reasons({}, claims=[{"id": "c", "evidence_ids": value}]),
+                                 {("c", "supporting", "", "malformed_record_id")})
+        self.assertEqual(self.reasons({}, claims=[{"id": " "}]), {("", "", "", "malformed_claim")})
+        self.assertEqual(self.reasons({}, claims=[{"id": "c"}]), set())
+        claims = [{"id": "c", "evidence_ids": ["blank"]}]
+        for record_sha, pin, reason in (("", "", "invalid_record_digest"), ("  ", "  ", "invalid_record_digest"),
+                                        (None, None, "invalid_record_digest"), ("a" * 64, "", "invalid_pin"),
+                                        ("a" * 64, " ", "invalid_pin"), ("a" * 64, 5, "invalid_pin")):
+            with self.subTest(record_sha=record_sha, pin=pin):
+                records = {"blank": {"id": "blank", "sha256": record_sha}}
+                self.assertEqual(self.reasons({("c", "supporting", "blank"): pin}, claims=claims, records=records),
+                                 {("c", "supporting", "blank", reason)})
 
 
 def _receipt(status: Any, output: Any, kind: str = "provider_run", **extra: Any) -> dict[str, Any]:
@@ -353,12 +467,19 @@ class ProviderReceiptTests(unittest.TestCase):
     """T2: only succeeded receipts with non-blank suggestion content are usable proposals."""
 
     def test_receipt_table(self) -> None:
-        text = {"hypothesis": "Monthly median beats persistence."}
+        text = {"suggestion": "Monthly median beats persistence."}
         cases = [
             ("valid suggestion", _receipt("succeeded", text), True),
-            ("nested list suggestion", _receipt("succeeded", {"items": [{"t": ""}, {"t": "x"}]}), True),
-            ("plain string output", _receipt("succeeded", "A suggestion"), True),
-            ("suggestion field", _receipt("succeeded", None, suggestion={"text": "y"}), True),
+            ("explicit suggestion string", _receipt("succeeded", None, suggestion="Use the median."), True),
+            ("blank suggestion beside error text", _receipt("succeeded", {"suggestion": "",
+                                                                         "error": "output unavailable"}), False),
+            ("error text only", _receipt("succeeded", {"error": "output unavailable"}), False),
+            ("metadata text, no suggestion", _receipt("succeeded", {"hypothesis": "x", "model": "m"}), False),
+            ("nested list instead of suggestion", _receipt("succeeded", {"items": [{"t": "x"}]}), False),
+            ("plain string output", _receipt("succeeded", "A suggestion"), False),
+            ("suggestion is a dict", _receipt("succeeded", {"suggestion": {"text": "y"}}), False),
+            ("explicit suggestion dict", _receipt("succeeded", None, suggestion={"text": "y"}), False),
+            ("whitespace suggestion", _receipt("succeeded", {"suggestion": " \n"}), False),
             ("empty dict", _receipt("succeeded", {}), False),
             ("None output", _receipt("succeeded", None), False),
             ("empty string", _receipt("succeeded", ""), False),
@@ -383,7 +504,7 @@ class ProviderReceiptTests(unittest.TestCase):
         self.assertFalse(is_usable_model_proposal(_receipt("succeeded", deep)))
 
     def test_proposal_is_never_measured(self) -> None:
-        receipt = _receipt("succeeded", {"text": "x"}, evidence_class="development_estimate",
+        receipt = _receipt("succeeded", {"suggestion": "x"}, evidence_class="development_estimate",
                            actor="model", result={"metrics": {"nse": 1.0}}, depends_on=[_ref(HYPOTHESIS), _ref(DATA)])
         self.assertTrue(is_usable_model_proposal(receipt))
         self.assertFalse(is_measured_evidence_record(receipt, ACTIVE, ACCEPTED))
@@ -405,6 +526,66 @@ class FixtureJournalTests(workflow_tests.JournalCase):
         relabeled["payload"]["result"]["evidence_class"] = "development_estimate"
         self.assertFalse(is_measured_evidence_record(relabeled, {}, accepted))
         self.assertFalse(is_measured_evidence_record(relabeled, {}, {}, [relabeled]))
+
+
+class ReopenedFixtureStudyTests(pilot_tests.StudyCase):
+    """Audit #2: a fixture walkthrough reopened into an accepted CAMELS-KR run is measured on the full journal."""
+
+    def step(self, operation: Any, request_id: str, *args: Any) -> None:
+        self.doc = operation(self.store, self.doc["id"], self.doc["revision"], request_id, "test", *args)
+
+    def accept(self, request_id: str) -> None:
+        self.step(workflow.decide, request_id, "accepted", "Disposable test journal", "not_evaluated")
+
+    def test_reopened_fixture_study_with_accepted_camels_run(self) -> None:
+        self.doc = self.project()
+        for stage in ("literature", "hypothesis", "data"):
+            self.step(workflow.submit, f"fixture-{stage}", workflow.EXAMPLE_INPUTS[stage])
+            self.accept(f"fixture-gate-{stage}")
+        self.step(workflow.fixture, "fixture-run")
+        self.accept("fixture-gate-analysis")
+        records = self.store.records(self.doc["id"])
+        demo = accepted_inputs(records)["analysis"]
+        self.assertEqual(demo["payload"]["evidence_class"], "demo")
+        self.assertTrue(is_synthetic_lineage(current_artifacts(records), records))  # before the reopen
+        self.step(workflow.revise, "reopen", "literature", "Replace the walkthrough with the CAMELS-KR pilot")
+        self.step(workflow.submit, "camels-literature", self.cli("camels-plan", "literature"))
+        self.accept("camels-gate-literature")
+        self.step(workflow.submit, "camels-hypothesis", self.cli("camels-plan", "hypothesis"))
+        self.accept("camels-gate-hypothesis")
+        self.step(workflow.submit, "camels-data", self.cli("camels-prepare", "--input", str(self.raw))["manifest"])
+        self.accept("camels-gate-data")
+        self.step(workflow.camels_development, "camels-run")
+        self.accept("camels-gate-analysis")
+        records = self.store.records(self.doc["id"])
+        active, accepted = current_artifacts(records), accepted_inputs(records)
+        run = accepted["analysis"]
+        self.assertEqual((run["payload"]["evidence_class"], run["payload"]["status"]),
+                         ("development_estimate", "succeeded"))
+        self.assertIn(demo, records)  # the superseded demo attempt is still in the journal
+        self.assertTrue(is_measured_evidence_record(run, active, accepted, records))
+        self.assertFalse(is_synthetic_lineage(active, records))
+        self.assertFalse(is_synthetic_lineage(active, evidence.lineage_records(run, active, accepted, records)))
+        self.assertNotIn(demo, evidence.lineage_records(run, active, accepted, records))
+        self.assertEqual(evidence.evidence_level(active, accepted, records)["level"], "L2")
+        # The old demo run itself is never measured against the current study.
+        self.assertFalse(is_measured_evidence_record(demo, active, accepted, records))
+
+
+class WorkbenchSummaryContractTests(unittest.TestCase):
+    """Audit #6/#7 (backend contract the TS classifier mirrors)."""
+
+    def test_citation_summary_puts_kind_status_and_class_at_top_level(self) -> None:
+        summary = workbench._record_summary({**DEV_RUN, "revision": 3}, {})
+        self.assertEqual((summary["kind"], summary["status"], summary["evidence_class"]),
+                         ("run", "succeeded", "development_estimate"))
+        self.assertNotIn("payload", summary)
+
+    def test_succeeded_demo_run_without_result_is_never_measured(self) -> None:
+        for result in (None, {}):
+            with self.subTest(result=result):
+                self.assertFalse(is_measured_evidence_record(_run(evidence_class="demo", result=result),
+                                                             ACTIVE, ACCEPTED))
 
 
 class BackwardCompatibilityTests(unittest.TestCase):
