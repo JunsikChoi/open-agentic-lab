@@ -1313,10 +1313,10 @@ def workflow_commands(text: str) -> list[str]:
             while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent):
                 block.append(lines[i].strip())
                 i += 1
-        elif value[:1] == '"' and value.endswith('"') and len(value) >= 2:
-            block = [json.loads(value)]
-        elif value[:1] == "'" and value.endswith("'") and len(value) >= 2:
-            block = [value[1:-1].replace("''", "'")]
+        elif dq := re.match(r'^("(?:[^"\\]|\\.)*")(?:\s+#.*)?$', value):
+            block = [json.loads(dq.group(1))]
+        elif sq := re.match(r"^'((?:[^']|'')*)'(?:\s+#.*)?$", value):
+            block = [sq.group(1).replace("''", "'")]
         else:
             block = [re.sub(r"\s+#.*$", "", value)]
         heredoc: str | None = None
@@ -1328,9 +1328,9 @@ def workflow_commands(text: str) -> list[str]:
             line = re.sub(r"(^|\s)#.*$", "", line).strip()
             if not line:
                 continue
-            opener = re.search(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1", line)
+            opener = re.search(r"<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([^\s;&|<>'\"]+))", line)
             if opener:
-                heredoc = opener.group(2)
+                heredoc = opener.group(1) or opener.group(2) or opener.group(3)
             if not re.match(r"(?:echo|printf)\b", line):
                 commands.append(line)
     return commands
@@ -1406,6 +1406,37 @@ class CiGateTests(unittest.TestCase):  # N18
         ])
         self.assertEqual(self.missing_gates(sneaky), ["make check", "design-token drift", "design-token lint",
                                                       "dashboard typecheck", "dashboard tests"])
+
+    def test_hyphenated_heredoc_and_commented_quoted_scalar(self) -> None:
+        workflow = "\n".join([
+            '      - run: "make check"  # required gate',
+            "      - run: 'python scripts/build_tokens.py --check' # token gate",
+            "      - run: |",
+            "          cat <<'end-of-notes'",
+            "          python scripts/check_design_tokens.py",
+            "          end-of-notes",
+            "          npm --prefix apps/dashboard/web run typecheck",
+            "          npm --prefix apps/dashboard/web test",
+            "          python -m tests.browser_smoke",
+        ])
+        self.assertEqual(self.missing_gates(workflow), ["design-token lint"])
+
+    def test_round3_ast_and_ts_signature_regressions(self) -> None:
+        # N03: match pattern capture invalidates constant timeout
+        tree = ast.parse("LIMIT = 10\nmatch x:\n    case LIMIT:\n        pass\n")
+        self.assertIs(inv._module_constants(tree)["LIMIT"], inv._REBOUND)
+        # N05: annotated alias included in HTTPServer subclass closure
+        tree2 = ast.parse(
+            "from http.server import HTTPServer\n"
+            "class A(HTTPServer): pass\n"
+            "class B(A): pass\n"
+            "Alias: type[B] = B\n"
+        )
+        aliases = inv._aliases(tree2)
+        self.assertIn("Alias", inv._server_classes(tree2, aliases))
+        # N17: TS interface signature does not satisfy focus trap call
+        self.assertFalse(inv._calls_focus_trap("interface Hooks { useFocusTrap(): void }"))
+        self.assertTrue(inv._calls_focus_trap("useFocusTrap(ref, open);"))
 
 
 if __name__ == "__main__":

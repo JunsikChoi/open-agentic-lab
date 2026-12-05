@@ -635,6 +635,10 @@ def _module_constants(tree: ast.Module) -> dict[str, object]:
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             for name in node.names:
                 bind(name, _REBOUND)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            bind(node.name, _REBOUND)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            bind(node.rest, _REBOUND)
     found: dict[str, object] = {}
     for name, bound in values.items():
         bad = [value for value in bound if value is _REBOUND or not _positive_number(value)]
@@ -826,6 +830,8 @@ def _server_classes(tree: ast.AST, aliases: dict[str, str]) -> set[str]:
     classes = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
     assigns = [(t.id, node.value) for node in ast.walk(tree) if isinstance(node, ast.Assign)
                for t in node.targets if isinstance(t, ast.Name)]
+    assigns += [(node.target.id, node.value) for node in ast.walk(tree)
+                if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None]
 
     def is_server(expr: ast.AST, known: set[str]) -> bool:
         name = _qualname(expr, aliases) or ""
@@ -1141,11 +1147,29 @@ def check_ui_raw_controls(root: Path, files: list[str], baseline: dict[str, int]
     return out
 
 
+def _is_ts_signature(code: str, paren_idx: int) -> bool:
+    """True when the balanced ``(...)`` starting at ``paren_idx`` is followed by a TS return type ``:`` or ``{``."""
+    depth = 0
+    for idx in range(paren_idx, len(code)):
+        ch = code[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                tail = code[idx + 1:].lstrip()
+                return tail.startswith(":") or tail.startswith("{")
+    return False
+
+
 def _calls_focus_trap(source: str) -> bool:
     """True when code (not a comment, string or regex literal) calls ``useFocusTrap(``; declarations such as
-    ``function useFocusTrap(`` or ``declare function useFocusTrap(`` do not count."""
+    ``function useFocusTrap(``, ``declare function useFocusTrap(`` or interface method signatures do not count."""
     code = strip_js_comments(source, blank_strings=True, blank_regexes=True)
-    return any(not FUNCTION_DECL_TAIL.search(code[:match.start()]) for match in FOCUS_TRAP_RE.finditer(code))
+    return any(
+        not FUNCTION_DECL_TAIL.search(code[:match.start()]) and not _is_ts_signature(code, match.end() - 1)
+        for match in FOCUS_TRAP_RE.finditer(code)
+    )
 
 
 def check_ui_ds_boundary(root: Path, files: list[str]) -> list[Violation]:
