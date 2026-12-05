@@ -190,8 +190,9 @@ UI_EGRESS = (
 UI_EGRESS_ALLOWED = {f"{UI_SRC}/api.ts"}
 
 # N16 — exact per-file counts on the Stage 2 baseline. Lower an entry when a file improves; never raise one.
-# A JSX opening tag, also directly after text (`Save<button>`); `a.<input` and `<inputs` do not count.
-RAW_CONTROL_RE = re.compile(r"(?<![.$])<(?:button|input|select|textarea)(?=[\s/>])")
+# A JSX opening tag, also directly after text or punctuation (`Save<button>`, `Save.<button>`). Closing tags
+# (`</button>`) and longer names (`<inputs`) do not match.
+RAW_CONTROL_RE = re.compile(r"<(?:button|input|select|textarea)(?=[\s/>])")
 RAW_CONTROL_EXEMPT = {f"{UI_SRC}/pages/DesignSystemShowcasePage.tsx"}
 RAW_CONTROL_BASELINE: dict[str, int] = {
     "apps/dashboard/web/src/components/CommandPalette.tsx": 2,
@@ -226,6 +227,7 @@ DS_DEEP_IMPORT_RE = re.compile(
     r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"`][^'"`]*design-system/primitives""")
 OVERLAY_RE = re.compile(r"""\brole\s*=\s*\{?\s*['"](?:dialog|alertdialog)['"]|\baria-modal\b""")
 FOCUS_TRAP_RE = re.compile(r"\buseFocusTrap\s*\(")
+FUNCTION_DECL_TAIL = re.compile(r"\bfunction\s*\*?\s*$")
 TYPOGRAPHY_REQUIRED = (re.compile(r"word-break\s*:\s*keep-all"), re.compile(r"tabular-nums"))
 
 # N20 — tracked Markdown allowlist with byte ceilings (Stage 2: exact current size; Stage 4 tightens).
@@ -595,13 +597,48 @@ def check_dynamic_exec(root: Path, files: list[str]) -> list[Violation]:
     return out
 
 
+_REBOUND = object()  # a name that is rebound anywhere other than by a plain constant assignment
+
+
 def _module_constants(tree: ast.Module) -> dict[str, object]:
+    """Names whose every binding anywhere in the module (any depth, any branch) is a plain constant
+    assignment. A name that is also augmented, deleted, unpacked, imported, used as a loop/``with``/``except``
+    target or parameter, or bound to a non-constant maps to an invalid sentinel. With several constant
+    bindings, a non-positive one wins so that ``LIMIT = 10`` followed by ``LIMIT = None`` is rejected."""
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    values: dict[str, list[object]] = {}
+
+    def bind(name: str, value: object) -> None:
+        values.setdefault(name, []).append(value)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            parent = parents.get(node)
+            if (isinstance(parent, ast.Assign) and node in parent.targets
+                    and isinstance(parent.value, ast.Constant)) or (
+                    isinstance(parent, ast.AnnAssign) and parent.target is node
+                    and isinstance(parent.value, ast.Constant)):
+                bind(node.id, parent.value.value)
+            elif isinstance(parent, ast.AnnAssign) and parent.target is node and parent.value is None:
+                continue  # a bare annotation (`LIMIT: int`) binds nothing
+            else:
+                bind(node.id, _REBOUND)
+        elif isinstance(node, ast.arg):
+            bind(node.arg, _REBOUND)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bind(node.name, _REBOUND)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                bind((alias.asname or alias.name).split(".")[0], _REBOUND)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            bind(node.name, _REBOUND)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            for name in node.names:
+                bind(name, _REBOUND)
     found: dict[str, object] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    found[target.id] = node.value.value
+    for name, bound in values.items():
+        bad = [value for value in bound if value is _REBOUND or not _positive_number(value)]
+        found[name] = bad[0] if bad else max(bound)
     return found
 
 
@@ -783,6 +820,27 @@ def _get_only_problems(rel: str, tree: ast.AST) -> list[Violation]:
     return out
 
 
+def _server_classes(tree: ast.AST, aliases: dict[str, str]) -> set[str]:
+    """Local names that construct an HTTP server: subclasses of an ``*HTTPServer`` at any depth
+    (``class A(HTTPServer)``, ``class B(A)``) and plain aliases of them (``S = B``), as a fixed point."""
+    classes = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
+    assigns = [(t.id, node.value) for node in ast.walk(tree) if isinstance(node, ast.Assign)
+               for t in node.targets if isinstance(t, ast.Name)]
+
+    def is_server(expr: ast.AST, known: set[str]) -> bool:
+        name = _qualname(expr, aliases) or ""
+        return name.endswith("HTTPServer") or name.split(".")[-1] in known
+
+    servers: set[str] = set()
+    while True:
+        grown = {c.name for c in classes if any(is_server(base, servers) for base in c.bases)}
+        grown |= {name for name, value in assigns if isinstance(value, (ast.Name, ast.Attribute))
+                  and is_server(value, servers)}
+        if grown <= servers:
+            return servers
+        servers |= grown
+
+
 def check_loopback_bind(root: Path, files: list[str]) -> list[Violation]:
     out: list[Violation] = []
     for rel in _py_files(files, ("apps", "packages")):
@@ -792,8 +850,7 @@ def check_loopback_bind(root: Path, files: list[str]) -> list[Violation]:
             continue
         aliases = _aliases(tree)
         # Local subclasses of an *HTTPServer are servers too.
-        servers = {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)
-                   and any((_qualname(base, aliases) or "").endswith("HTTPServer") for base in node.bases)}
+        servers = _server_classes(tree, aliases)
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in WILDCARD_HOSTS:
                 out.append(Violation(rel, node.lineno, "loopback-bind", f"wildcard address '{node.value}'"))
@@ -928,16 +985,22 @@ _REGEX_KEYWORDS = {"return", "typeof", "case", "do", "else", "in", "of", "new", 
 _URL_SCHEME_TAIL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:$")
 
 
-def strip_js_comments(text: str, *, blank_strings: bool = False) -> str:
+_CONDITION_KEYWORDS = {"if", "while", "for", "with"}
+
+
+def strip_js_comments(text: str, *, blank_strings: bool = False, blank_regexes: bool = False) -> str:
     """Blank out ``//`` and ``/* */`` comments, keeping newlines (so line numbers hold).
 
     String, template and regex literals are recognised so that ``"//"``, ``/[/]/`` or ``/https?:\\/\\//`` are
     not read as comments, and ``scheme://`` (a URL in JSX text) never starts one. With ``blank_strings`` the
-    contents of string and template literals are blanked too (quotes kept), for "is this real code" checks.
+    contents of string and template literals are blanked too (quotes kept), and with ``blank_regexes`` the
+    bodies of regex literals, for "is this real code" checks. A ``/`` after the ``)`` that closes an
+    ``if``/``while``/``for``/``with`` condition starts a regex, as in ``if (x) /re/.test(s)``.
     """
     out: list[str] = []
     i, n = 0, len(text)
     last = ""  # last significant (non-space) code token: one char, or a keyword/identifier
+    parens: list[bool] = []  # for each open "(": does it start an if/while/for/with condition?
 
     def blank(chunk: str) -> str:
         return "".join(c if c == "\n" else " " for c in chunk)
@@ -962,7 +1025,7 @@ def strip_js_comments(text: str, *, blank_strings: bool = False) -> str:
             end = n if end < 0 else end + 2
             out.append(blank(text[i:end]))
             i = end
-        elif ch == "/" and (last == "" or last in _REGEX_PRECEDERS or last in _REGEX_KEYWORDS):
+        elif ch == "/" and (last in ("", ")cond") or last in _REGEX_PRECEDERS or last in _REGEX_KEYWORDS):
             j, in_class = i + 1, False
             while j < n and text[j] != "\n":
                 c = text[j]
@@ -980,7 +1043,7 @@ def strip_js_comments(text: str, *, blank_strings: bool = False) -> str:
                 j += 1
                 while j < n and (text[j].isalnum() or text[j] == "_"):
                     j += 1
-                out.append(text[i:j])
+                out.append(text[i] + blank(text[i + 1:j]) if blank_regexes else text[i:j])
                 i, last = j, "regex"
             else:  # not a regex after all (division at line end): emit as code
                 out.append(ch)
@@ -993,7 +1056,12 @@ def strip_js_comments(text: str, *, blank_strings: bool = False) -> str:
             i, last = j, text[i:j]
         else:
             out.append(ch)
-            if not ch.isspace():
+            if ch == "(":
+                parens.append(last in _CONDITION_KEYWORDS)
+                last = ch
+            elif ch == ")":
+                last = ")cond" if parens and parens.pop() else ch
+            elif not ch.isspace():
                 last = ch
             i += 1
     return "".join(out)
@@ -1073,6 +1141,13 @@ def check_ui_raw_controls(root: Path, files: list[str], baseline: dict[str, int]
     return out
 
 
+def _calls_focus_trap(source: str) -> bool:
+    """True when code (not a comment, string or regex literal) calls ``useFocusTrap(``; declarations such as
+    ``function useFocusTrap(`` or ``declare function useFocusTrap(`` do not count."""
+    code = strip_js_comments(source, blank_strings=True, blank_regexes=True)
+    return any(not FUNCTION_DECL_TAIL.search(code[:match.start()]) for match in FOCUS_TRAP_RE.finditer(code))
+
+
 def check_ui_ds_boundary(root: Path, files: list[str]) -> list[Violation]:
     out = []
     production = set(_ui_files(files, (".ts", ".tsx")))
@@ -1086,7 +1161,7 @@ def check_ui_ds_boundary(root: Path, files: list[str]) -> list[Violation]:
                 out.append(Violation(rel, _line(text, match.start()), "ds-boundary",
                                      "import primitives from the design-system barrel, not design-system/primitives"))
         overlay = OVERLAY_RE.search(text) if rel in production else None
-        if overlay and not FOCUS_TRAP_RE.search(strip_js_comments(source, blank_strings=True)):
+        if overlay and not _calls_focus_trap(source):
             out.append(Violation(rel, _line(text, overlay.start()), "overlay-trap",
                                  "dialog or aria-modal surface must call useFocusTrap"))
     css = root / UI_INDEX_CSS

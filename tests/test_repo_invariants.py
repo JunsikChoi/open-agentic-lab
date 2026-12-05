@@ -662,6 +662,81 @@ class RedTeamStaticRegressionTests(FixtureCase):
                 self.write(inv.SELF_PATH, f"import subprocess\nrun = subprocess.run\nrun({arguments})\n")
                 self.assertEqual(self.hits("process-spawn"), [] if ok else [(inv.SELF_PATH, 3)])
 
+    def test_timeout_constant_rebinding_anywhere_invalidates_it(self) -> None:
+        call = "subprocess.run(['p'], close_fds=True, cwd='/', env={}, timeout=LIMIT)\n"
+        cases = {
+            "LIMIT: int = 10\n": True,
+            "LIMIT: int\nLIMIT = 10\n": True,
+            "LIMIT = 10\nLIMIT = 20\n": True,
+            "LIMIT: int | None = None\n": False,
+            "LIMIT = 10\nLIMIT = None\n": False,
+            "LIMIT = 10\nif flag:\n    LIMIT = 0\n": False,
+            "LIMIT = 10\ndef tune():\n    global LIMIT\n    LIMIT = compute()\n": False,
+            "LIMIT = 10\nLIMIT += 5\n": False,
+            "LIMIT = 10\ndel LIMIT\n": False,
+            "LIMIT = 10\nfor LIMIT in range(3):\n    pass\n": False,
+            "LIMIT = 10\ndef f(LIMIT):\n    pass\n": False,
+            "LIMIT = 10\nLIMIT, other = None, 1\n": False,
+            "LIMIT = 10\nwith opener() as LIMIT:\n    pass\n": False,
+        }
+        for prelude, ok in cases.items():
+            with self.subTest(prelude=prelude):
+                text = "import subprocess\n" + prelude + call
+                self.write("workers/camels_kr.py", text)
+                line = text.count("\n")
+                self.assertEqual(self.hits("process-spawn"), [] if ok else [("workers/camels_kr.py", line)])
+
+    def test_multi_level_server_subclasses_and_aliases(self) -> None:
+        self.write("apps/srv.py", "\n".join([
+            "from http.server import HTTPServer",
+            "class A(HTTPServer):",
+            "    pass",
+            "class B(A):",
+            "    pass",
+            "class C(B):",
+            "    pass",
+            "Alias = C",
+            "B(('127.0.0.1', 1), H)",
+            "C(('10.0.0.1', 1), H)",
+            "Alias(('localhost', 1), H)",
+            "class Unrelated:",
+            "    pass",
+            "Unrelated(('10.0.0.1', 1))",
+        ]) + "\n")
+        self.assertEqual(sorted(line for _, line in self.hits("loopback-bind")), [10, 11])
+
+    def test_regex_after_control_condition(self) -> None:
+        strip = inv.strip_js_comments
+        for source in ("if (x) /[//]/; new XMLHttpRequest()", "while (ok(a)) /\\/\\//.test(s); fetch(u)",
+                       "for (const k of ks) /a//* note */; fetch(u)", "with (o) /x\\/\\//; fetch(u)"):
+            with self.subTest(source=source):
+                kept = strip(source + "\n")
+                self.assertTrue("XMLHttpRequest" in kept or "fetch(u)" in kept, kept)
+        self.assertNotIn("fetch", strip("total = f(a) / 2 // fetch(u)\n"))  # ")" of a call: division
+        self.write("apps/portal/extra.js", "if (x) /[//]/; new XMLHttpRequest();\n")
+        self.write(f"{SRC}/components/Cond.tsx", "if (ready) /[//]/.test(s); new XMLHttpRequest();\n")
+        self.assertEqual(self.hits("portal-boundary"), [("apps/portal/extra.js", 1)])
+        self.assertEqual(self.hits("ui-egress"), [(f"{SRC}/components/Cond.tsx", 1)])
+
+    def test_raw_control_after_punctuation(self) -> None:
+        self.write(f"{SRC}/components/P.tsx", "<p>Save.<button>a</button> Or,<input/> (<select>)</select>"
+                                              "<buttons /></p>\n")
+        self.assertEqual(inv.raw_control_counts(self.root, self.tracked()), {f"{SRC}/components/P.tsx": 3})
+
+    def test_focus_trap_must_be_a_call_not_a_regex_or_declaration(self) -> None:
+        decoys = {
+            "Regex.tsx": "const r = /useFocusTrap(x)/;\n",
+            "Decl.tsx": "function useFocusTrap(ref) { return ref }\n",
+            "Declare.tsx": "declare function useFocusTrap(ref: unknown): void;\n",
+            "Gen.tsx": "export function* useFocusTrap(ref) {}\n",
+        }
+        for name, text in decoys.items():
+            self.write(f"{SRC}/components/{name}", text + "<div role=\"dialog\" />\n")
+        self.write(f"{SRC}/components/Real.tsx", "function useFocusTrap(r) {}\nuseFocusTrap(ref);\n"
+                                                 "<div role=\"dialog\" />\n")
+        self.assertEqual(sorted(path for path, _ in self.hits("overlay-trap")),
+                         sorted(f"{SRC}/components/{name}" for name in decoys))
+
     # N04 / N05 -------------------------------------------------------------------------------------
     def test_get_only_putrequest_keyword_and_unrelated_request_methods(self) -> None:
         self.write("packages/discovery/arxiv.py", "\n".join([
@@ -856,8 +931,13 @@ def append_only_problems(conn: sqlite3.Connection) -> list[str]:
         except sqlite3.DatabaseError as exc:
             problems.append(f"{table}: could not seed a row ({exc})")
             continue
-        statements = [("UPDATE " + column[1], f'UPDATE {quoted} SET "{column[1].replace(chr(34), chr(34) * 2)}" = '
-                       f'"{column[1].replace(chr(34), chr(34) * 2)}"') for column in columns]  # every column
+        statements = []
+        for column in columns:  # every column, each to a value that differs from the stored one
+            col = '"' + column[1].replace('"', '""') + '"'
+            changed = (f"CASE typeof({col}) WHEN 'integer' THEN {col} + 1 WHEN 'real' THEN {col} + 1.0 "
+                       f"WHEN 'blob' THEN zeroblob(length({col}) + 1) "
+                       f"ELSE COALESCE(CAST({col} AS TEXT), '') || '_x' END")
+            statements.append(("UPDATE " + column[1], f"UPDATE {quoted} SET {col} = {changed}"))
         for action, statement in (*statements, ("DELETE", f"DELETE FROM {quoted}")):
             try:
                 conn.execute(statement)
@@ -895,13 +975,21 @@ class AppendOnlyTableTests(unittest.TestCase):  # N10
                 CREATE TRIGGER i_u BEFORE UPDATE ON inert WHEN 0 BEGIN SELECT RAISE(ABORT, 'never'); END;
                 CREATE TRIGGER i_d BEFORE DELETE ON inert WHEN 0 BEGIN SELECT RAISE(ABORT, 'never'); END;
                 CREATE TABLE sqlitex_probe (value TEXT);
+                CREATE TABLE noop (id INTEGER PRIMARY KEY, body TEXT, data BLOB, score REAL);
+                CREATE TRIGGER n_u BEFORE UPDATE ON noop
+                    WHEN NEW.id IS OLD.id AND NEW.body IS OLD.body AND NEW.data IS OLD.data
+                         AND NEW.score IS OLD.score
+                    BEGIN SELECT RAISE(ABORT, 'only no-op updates are refused'); END;
+                CREATE TRIGGER n_d BEFORE DELETE ON noop BEGIN SELECT RAISE(ABORT, 'immutable'); END;
                 CREATE TABLE partial (id INTEGER PRIMARY KEY, body TEXT);
                 CREATE TRIGGER p_u BEFORE UPDATE OF id ON partial BEGIN SELECT RAISE(ABORT, 'immutable'); END;
                 CREATE TRIGGER p_d BEFORE DELETE ON partial BEGIN SELECT RAISE(ABORT, 'immutable'); END;
             """)
             problems = append_only_problems(conn)
         self.assertEqual(problems, ["inert: UPDATE id was allowed", "inert: DELETE was allowed",
-                                    "inert: seeded row did not survive", "partial: UPDATE body was allowed",
+                                    "inert: seeded row did not survive", "noop: UPDATE id was allowed",
+                                    "noop: UPDATE body was allowed", "noop: UPDATE data was allowed",
+                                    "noop: UPDATE score was allowed", "partial: UPDATE body was allowed",
                                     "sqlitex_probe: UPDATE value was allowed", "sqlitex_probe: DELETE was allowed",
                                     "sqlitex_probe: seeded row did not survive"])
 
@@ -1207,8 +1295,9 @@ class OfflineSuiteTests(unittest.TestCase):  # N14
 def workflow_commands(text: str) -> list[str]:
     """Executable shell lines of every ``run:`` step in a GitHub Actions workflow.
 
-    Handles ``run: cmd`` and block scalars (``run: |`` / ``run: >``), drops YAML and shell comments, blank lines
-    and ``echo``/``printf`` lines, so a gate mentioned only in a comment or a message does not count.
+    Handles ``run: cmd``, quoted scalars (``run: "make check"``/``'make check'``) and block scalars
+    (``run: |``/``run: >``). Drops YAML and shell comments, blank lines, ``echo``/``printf`` lines and the
+    bodies of shell here-documents (``<<EOF`` … ``EOF``), so a gate that is only mentioned does not count.
     """
     commands: list[str] = []
     lines = text.splitlines()
@@ -1224,22 +1313,37 @@ def workflow_commands(text: str) -> list[str]:
             while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent):
                 block.append(lines[i].strip())
                 i += 1
+        elif value[:1] == '"' and value.endswith('"') and len(value) >= 2:
+            block = [json.loads(value)]
+        elif value[:1] == "'" and value.endswith("'") and len(value) >= 2:
+            block = [value[1:-1].replace("''", "'")]
         else:
-            block = [value]
+            block = [re.sub(r"\s+#.*$", "", value)]
+        heredoc: str | None = None
         for line in block:
+            if heredoc is not None:
+                if line.strip() == heredoc:
+                    heredoc = None
+                continue
             line = re.sub(r"(^|\s)#.*$", "", line).strip()
-            if line and not re.match(r"(?:echo|printf)\b", line):
+            if not line:
+                continue
+            opener = re.search(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1", line)
+            if opener:
+                heredoc = opener.group(2)
+            if not re.match(r"(?:echo|printf)\b", line):
                 commands.append(line)
     return commands
 
 
+# Exact commands: extra arguments such as `make check -n` or `--dry-run` do not satisfy a gate.
 REQUIRED_CI_GATES = {
-    "make check": r"^make check\b",
-    "design-token drift": r"^python3? scripts/build_tokens\.py --check\b",
-    "design-token lint": r"^python3? scripts/check_design_tokens\.py\b",
-    "dashboard typecheck": r"^npm --prefix apps/dashboard/web run typecheck\b",
-    "dashboard tests": r"^npm --prefix apps/dashboard/web test\b",
-    "browser smoke": r"^python3? -m tests\.browser_smoke\b",
+    "make check": r"make check",
+    "design-token drift": r"python3? scripts/build_tokens\.py --check",
+    "design-token lint": r"python3? scripts/check_design_tokens\.py",
+    "dashboard typecheck": r"npm --prefix apps/dashboard/web run typecheck",
+    "dashboard tests": r"npm --prefix apps/dashboard/web test",
+    "browser smoke": r"python3? -m tests\.browser_smoke",
 }
 
 
@@ -1247,7 +1351,7 @@ class CiGateTests(unittest.TestCase):  # N18
     def missing_gates(self, text: str) -> list[str]:
         commands = workflow_commands(text)
         return [gate for gate, pattern in REQUIRED_CI_GATES.items()
-                if not any(re.search(pattern, command) for command in commands)]
+                if not any(re.fullmatch(pattern, command) for command in commands)]
 
     def test_ci_workflow_runs_required_gates(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "verify.yml").read_text(encoding="utf-8")
@@ -1275,6 +1379,33 @@ class CiGateTests(unittest.TestCase):  # N18
         ])
         self.assertEqual(self.missing_gates(fake), ["make check", "design-token drift", "dashboard tests",
                                                     "browser smoke"])
+
+    def test_quoted_scalars_heredocs_and_exact_commands(self) -> None:
+        quoted = "\n".join([
+            "      - run: \"make check\"",
+            "      - run: 'python scripts/build_tokens.py --check'",
+            "      - run: python scripts/check_design_tokens.py  # lint",
+            "      - run: |",
+            "          npm --prefix apps/dashboard/web run typecheck",
+            "          npm --prefix apps/dashboard/web test",
+            "          python -m tests.browser_smoke",
+        ])
+        self.assertEqual(self.missing_gates(quoted), [])
+        sneaky = "\n".join([
+            "      - run: make check -n",
+            "      - run: python scripts/build_tokens.py --check --dry-run",
+            "      - run: |",
+            "          cat <<'EOF' > notes.txt",
+            "          python scripts/check_design_tokens.py",
+            "          npm --prefix apps/dashboard/web run typecheck",
+            "          EOF",
+            "          cat <<-DONE",
+            "          npm --prefix apps/dashboard/web test",
+            "          DONE",
+            "          python -m tests.browser_smoke",
+        ])
+        self.assertEqual(self.missing_gates(sneaky), ["make check", "design-token drift", "design-token lint",
+                                                      "dashboard typecheck", "dashboard tests"])
 
 
 if __name__ == "__main__":
