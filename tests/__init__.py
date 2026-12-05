@@ -1,7 +1,8 @@
 """Test package. Importing it installs an offline network guard (N14 ``offline-test-suite``).
 
-Every in-process ``socket.connect``/``connect_ex`` and name lookup to a non-loopback host raises
-``OSError("live network blocked in tests")``. Loopback (``127.0.0.0/8``, ``::1``, ``localhost``) and
+Every in-process ``socket.connect``/``connect_ex``/``sendto``/``sendmsg``, forward lookup
+(``getaddrinfo``/``gethostbyname[_ex]``) and reverse lookup (``gethostbyaddr``/``getnameinfo``) for a
+non-loopback host raises ``OSError("live network blocked in tests")``. Loopback (``127.0.0.0/8``, ``::1``, ``localhost``) and
 Unix domain sockets keep working. ``make test`` runs ``unittest discover -s tests -t .`` so this package
 is always imported; ``python -m unittest tests.test_x`` imports it as well. Subprocess children are not
 covered.
@@ -45,51 +46,80 @@ def _guard_address(sock: socket.socket, address: object) -> None:
         raise OSError(BLOCKED_MESSAGE)
 
 
+def _guard_host(host: object) -> None:
+    if not is_loopback_host(host):
+        raise OSError(BLOCKED_MESSAGE)
+
+
 def install_offline_guard() -> None:
     """Patch ``socket`` once (idempotent; the patched functions carry an inspectable marker)."""
     if getattr(socket.socket.connect, _MARKER, False):
         return
-    original_connect = socket.socket.connect
-    original_connect_ex = socket.socket.connect_ex
-    original_getaddrinfo = socket.getaddrinfo
-    original_gethostbyname = socket.gethostbyname
-    original_gethostbyname_ex = socket.gethostbyname_ex
+    cls = socket.socket
+    original = {name: getattr(cls, name) for name in ("connect", "connect_ex", "sendto", "sendmsg")
+                if hasattr(cls, name)}
+    lookups = {name: getattr(socket, name) for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex",
+                                                        "gethostbyaddr", "getnameinfo")}
 
     def connect(self, address):
         _guard_address(self, address)
-        return original_connect(self, address)
+        return original["connect"](self, address)
 
     def connect_ex(self, address):
         _guard_address(self, address)
-        return original_connect_ex(self, address)
+        return original["connect_ex"](self, address)
+
+    def sendto(self, data, *args):
+        # sendto(data, address) or sendto(data, flags, address)
+        if args:
+            _guard_address(self, args[-1])
+        return original["sendto"](self, data, *args)
+
+    def sendmsg(self, buffers, ancdata=(), flags=0, address=None):
+        if address is not None:
+            _guard_address(self, address)
+            return original["sendmsg"](self, buffers, ancdata, flags, address)
+        return original["sendmsg"](self, buffers, ancdata, flags)
 
     def getaddrinfo(host, *args, **kwargs):
-        if not is_loopback_host(host):
-            raise OSError(BLOCKED_MESSAGE)
-        return original_getaddrinfo(host, *args, **kwargs)
+        _guard_host(host)
+        return lookups["getaddrinfo"](host, *args, **kwargs)
 
     def gethostbyname(host):
-        if not is_loopback_host(host):
-            raise OSError(BLOCKED_MESSAGE)
-        return original_gethostbyname(host)
+        _guard_host(host)
+        return lookups["gethostbyname"](host)
 
     def gethostbyname_ex(host):
-        if not is_loopback_host(host):
-            raise OSError(BLOCKED_MESSAGE)
-        return original_gethostbyname_ex(host)
+        _guard_host(host)
+        return lookups["gethostbyname_ex"](host)
 
-    for function in (connect, connect_ex, getaddrinfo, gethostbyname, gethostbyname_ex):
+    def gethostbyaddr(host):
+        _guard_host(host)
+        return lookups["gethostbyaddr"](host)
+
+    def getnameinfo(sockaddr, flags):
+        _guard_host(sockaddr[0] if isinstance(sockaddr, tuple) and sockaddr else sockaddr)
+        return lookups["getnameinfo"](sockaddr, flags)
+
+    methods = {"connect": connect, "connect_ex": connect_ex, "sendto": sendto, "sendmsg": sendmsg}
+    functions = {"getaddrinfo": getaddrinfo, "gethostbyname": gethostbyname, "gethostbyname_ex": gethostbyname_ex,
+                 "gethostbyaddr": gethostbyaddr, "getnameinfo": getnameinfo}
+    for name, function in {**methods, **functions}.items():
         setattr(function, _MARKER, True)
-    socket.socket.connect = connect
-    socket.socket.connect_ex = connect_ex
-    socket.getaddrinfo = getaddrinfo
-    socket.gethostbyname = gethostbyname
-    socket.gethostbyname_ex = gethostbyname_ex
+    for name, function in methods.items():
+        if name in original:
+            setattr(cls, name, function)
+    for name, function in functions.items():
+        setattr(socket, name, function)
+
+
+GUARDED = ("connect", "connect_ex", "sendto", "getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr",
+           "getnameinfo")
 
 
 def offline_guard_installed() -> bool:
-    return all(getattr(fn, _MARKER, False) for fn in (socket.socket.connect, socket.socket.connect_ex,
-                                                       socket.getaddrinfo))
+    return all(getattr(getattr(socket.socket, name, None) or getattr(socket, name), _MARKER, False)
+               for name in GUARDED)
 
 
 install_offline_guard()

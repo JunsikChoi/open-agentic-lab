@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -59,6 +60,7 @@ CLEAN_FILES = {
     "workers/__init__.py": "",
     "scripts/tool.py": "import json\nfrom pathlib import Path\n",
     "tests/__init__.py": "",
+    "examples/__init__.py": "",
     f"{SRC}/index.css": "body { word-break: keep-all }\n.num { font-variant-numeric: tabular-nums }\n",
     f"{SRC}/api.ts": "export const health = () => fetch('/api/v1/health');\n",
     "apps/portal/portal.js": "document.documentElement.classList.add('js');\n",
@@ -93,8 +95,9 @@ class RealRepositoryTests(unittest.TestCase):
     def test_baselines_are_pinned_to_head(self) -> None:
         # The ratchets must be exact so lowering one is a reviewed diff, not drift.
         files, _ = inv.collect(ROOT)
-        self.assertEqual(inv.raw_control_counts(ROOT, files), inv.RAW_CONTROL_BASELINE)
-        self.assertEqual(len(inv.LEGACY_KNOWN_BROKEN_REFS), 2)
+        counts = inv.raw_control_counts(ROOT, files)
+        self.assertEqual(counts, inv.RAW_CONTROL_BASELINE)
+        self.assertEqual(sum(counts.values()), inv.RAW_CONTROL_MAX_TOTAL)
         tracked = inv.git_tracked(ROOT)
         self.assertIsNotNone(tracked)
         for rel in inv.REQUIRED_DOCS:
@@ -112,6 +115,7 @@ class FixtureCase(unittest.TestCase):
             self.write(rel, text)
         self.enterContext(mock.patch.object(inv, "DOC_BUDGET", dict(FIXTURE_BUDGET)))
         self.enterContext(mock.patch.object(inv, "RAW_CONTROL_BASELINE", {}))
+        self.enterContext(mock.patch.object(inv, "RAW_CONTROL_MAX_TOTAL", 0))
         self.enterContext(mock.patch.object(inv, "LEGACY_KNOWN_BROKEN_REFS", set()))
 
     def write(self, rel: str, text: str) -> Path:
@@ -310,7 +314,7 @@ class ProcessSpawnTests(FixtureCase):  # N03
         self.assertIn(("workers/camels_kr.py", 3), self.hits("process-spawn"))
 
     def test_this_script_may_only_list_git_files(self) -> None:
-        self.write(inv.SELF_PATH, "import subprocess\nsubprocess.run(['git', 'ls-files', '-z'], cwd='.')\n")
+        self.write(inv.SELF_PATH, "import subprocess\nsubprocess.run(['git', 'ls-files', '-z'], capture_output=True)\n")
         self.assertEqual(self.hits("process-spawn"), [])
         self.write(inv.SELF_PATH, "import subprocess\nsubprocess.run(['git', 'push'])\nsubprocess.run(argv)\n"
                                   "subprocess.Popen(['git', 'ls-files'])\n")
@@ -341,10 +345,11 @@ class NetworkEgressTests(FixtureCase):  # N04
     def test_discovery_requests_are_get_only(self) -> None:
         self.write("packages/discovery/arxiv.py", "import http.client\nc.request('GET', '/q')\n"
                                                    "c.request('POST', '/q')\nc.request(method, '/q')\n")
-        self.write("packages/discovery/metadata.py", "c.request(method='GET', url='/q')\n")
+        self.write("packages/discovery/metadata.py", "import http.client\nc = http.client.HTTPSConnection(h)\n"
+                                                      "c.request(method='GET', url='/q')\nc.request(method='PUT')\n")
         self.assertEqual(sorted(self.hits("network-egress")),
                          [("packages/discovery/arxiv.py", 3), ("packages/discovery/arxiv.py", 4),
-                          ("packages/discovery/metadata.py", 1)])
+                          ("packages/discovery/metadata.py", 4)])
 
 
 class LoopbackBindTests(FixtureCase):  # N05
@@ -472,8 +477,10 @@ class UiRawControlTests(FixtureCase):  # N16
         self.write(f"{SRC}/design-system/primitives/Button.tsx", "<button /><button />\n")
         self.write(f"{SRC}/pages/DesignSystemShowcasePage.tsx", "<button /><textarea />\n")
         self.write(f"{SRC}/components/C.tsx", "// a real <button> in a comment\nconst x = arr.<input;\n")
-        with mock.patch.object(inv, "RAW_CONTROL_BASELINE", baseline):
-            self.assertEqual(sorted(self.hits("ui-raw-control")), [(a, 1), (f"{SRC}/components/B.tsx", 1)])
+        with mock.patch.object(inv, "RAW_CONTROL_BASELINE", baseline), \
+                mock.patch.object(inv, "RAW_CONTROL_MAX_TOTAL", 1):
+            self.assertEqual(sorted(self.hits("ui-raw-control")),
+                             [(SRC, 1), (a, 1), (f"{SRC}/components/B.tsx", 1)])
             self.write(a, "export const A = () => <Button />;\n")
             self.write(f"{SRC}/components/B.tsx", "export const B = () => <Select />;\n")
             self.assertEqual(self.hits("ui-raw-control"), [(a, 1)])  # improvement must lower the baseline
@@ -570,6 +577,13 @@ class DocRefTests(FixtureCase):  # N21
         self.write("packages/mod.py", f'"""See {self.present_doc} and {self.missing_doc}."""\n')
         self.assertEqual(self.hits("doc-ref"), [("packages/mod.py", 1)])
 
+    def test_empty_legacy_ratchet_is_a_valid_end_state(self) -> None:
+        self.write("guide/A.md", "[ok](B.md#heading-one)\n")
+        for empty in ({}, set(), frozenset()):
+            with self.subTest(empty=type(empty).__name__):
+                self.assertEqual(inv.check_doc_refs(self.root, self.tracked(), empty), [])
+        self.assertIsInstance(inv.check_doc_refs(ROOT, inv.git_tracked(ROOT) or [], {}), list)
+
     def test_legacy_ratchet_suppresses_and_must_shrink(self) -> None:
         self.write("guide/A.md", "[bad](B.md#nothing)\n")
         legacy = {("guide/A.md", "B.md#nothing")}
@@ -583,6 +597,205 @@ class DocRefTests(FixtureCase):  # N21
         self.assertEqual(inv.github_slug("Reserved-gauge evaluation"), "reserved-gauge-evaluation")
         self.assertEqual(inv.github_slug("N12 `api-surface` (write guard)"), "n12-api-surface-write-guard")
         self.assertEqual(inv.github_slug("수문학 Hydrology"), "수문학-hydrology")
+
+
+class RedTeamStaticRegressionTests(FixtureCase):
+    """Regression tests for the adversarial review of the first enforcement commit."""
+
+    # N02 / N03 -------------------------------------------------------------------------------------
+    def test_getattr_and_local_aliases_of_banned_callables(self) -> None:
+        self.write("packages/sneaky.py", "\n".join([
+            "import os, builtins, pickle, marshal, subprocess",
+            "getattr(os, 'system')('ls')",
+            "getattr(builtins, 'eval')('1')",
+            "s = os.system",
+            "s('ls')",
+            "loader = pickle.loads",
+            "e = eval",
+            "m = marshal",
+            "m.loads(b'')",
+            "getattr(os, name)",
+            "vars(os)",
+            "os.__dict__['system']",
+            "__builtins__['exec']",
+            "fn = getattr(os, 'execv')",
+        ]) + "\n")
+        # Line 8 only aliases the module; its banned use is reported on line 9.
+        self.assertEqual(sorted({line for _, line in self.hits("no-dynamic-exec")}), [2, 3, 4, 5, 6, 7, *range(9, 15)])
+
+    def test_aliased_subprocess_in_launcher_and_bounded_timeout(self) -> None:
+        good = "subprocess.run(['p'], close_fds=True, cwd='/', env={}, timeout=5)"
+        self.write("workers/fixture.py", "import subprocess\nfn = subprocess.run\n" + good.replace("subprocess.run", "fn")
+                   .replace("cwd='/', ", "") + "\n")
+        self.assertEqual(self.hits("process-spawn"), [("workers/fixture.py", 3)])
+        self.write("workers/fixture.py", "import subprocess\n" + good + "\n")
+        for timeout, ok in (("timeout=None", False), ("timeout=0", False), ("timeout=-1", False),
+                            ("timeout=True", False), ("timeout=LIMIT", True), ("timeout=UNKNOWN", False),
+                            ("timeout=BAD", False), ("timeout=compute()", False), ("timeout=2.5", True)):
+            with self.subTest(timeout=timeout):
+                self.write("workers/variable_stars.py", "import subprocess\nLIMIT = 10\nBAD = None\n"
+                           + good.replace("timeout=5", timeout) + "\n")
+                self.assertEqual(self.hits("process-spawn"), [] if ok else [("workers/variable_stars.py", 4)])
+
+    def test_self_exception_allows_only_safe_keywords_and_git_options(self) -> None:
+        cases = {
+            "['git', '-c', 'core.fsmonitor=false', '-C', str(root), 'ls-files', '-z'], capture_output=True, "
+            "check=False, timeout=60": True,
+            "['git', 'ls-files'], text=True, encoding='utf-8', errors='replace'": True,
+            "['git', 'ls-files'], cwd=root": False,
+            "['git', 'ls-files'], env={}": False,
+            "['git', 'ls-files'], executable='/bin/sh'": False,
+            "['git', 'ls-files'], shell=False": False,
+            "['git', 'ls-files'], **options": False,
+            "['git', '-c', 'core.fsmonitor=/tmp/evil', 'ls-files']": False,
+            "['git', '-c', 'alias.x=!sh', 'ls-files']": False,
+            "['git', 'ls-files', pathspec]": False,
+            "['git', 'ls-files', '--', 'x']": False,
+            "['git', 'ls-files'], ['extra']": False,
+            "['git', '-C', root, 'ls-files']": False,
+            "['git', '-C', str(root / 'other'), 'ls-files']": False,
+            "['git', '-C', '/etc', 'ls-files']": False,
+            "['git', '-C', str(root), '-C', str(root), 'ls-files', '--cached']": True,
+        }
+        for arguments, ok in cases.items():
+            with self.subTest(arguments=arguments):
+                self.write(inv.SELF_PATH, f"import subprocess\nrun = subprocess.run\nrun({arguments})\n")
+                self.assertEqual(self.hits("process-spawn"), [] if ok else [(inv.SELF_PATH, 3)])
+
+    # N04 / N05 -------------------------------------------------------------------------------------
+    def test_get_only_putrequest_keyword_and_unrelated_request_methods(self) -> None:
+        self.write("packages/discovery/arxiv.py", "\n".join([
+            "import http.client",
+            "from contextlib import closing",
+            "with closing(http.client.HTTPSConnection(HOST)) as conn:",
+            "    conn.request('GET', path)",
+            "    conn.request(method='GET', url=path)",
+            "    conn.request(verb, path)",
+            "    conn.putrequest('GET', path)",
+            "    conn.putrequest('POST', path)",
+            "    conn.request(method='DELETE', url=path)",
+            "    conn.request('GET', path, **extra)",
+            "session.request(query)",
+            "registry.request('lookup')",
+            "other.request('post', path)",
+            "conn2 = open_conn()",
+            "conn2.request(verb, path)",
+            "helper.request(url=path)",
+            "conn2.request('GET', path)",
+        ]) + "\n")
+        self.assertEqual(sorted(line for _, line in self.hits("network-egress")), [6, 8, 9, 10, 13, 15, 16])
+
+    def test_loopback_bind_aliases_keywords_and_subclasses(self) -> None:
+        self.write("apps/srv.py", "\n".join([
+            "from http.server import ThreadingHTTPServer as TS",
+            "Server = TS",
+            "Server(('127.0.0.1', port), H)",
+            "Server(('localhost', port), H)",
+            "TS(server_address=('127.0.0.1', port), RequestHandlerClass=H)",
+            "TS(server_address=address, RequestHandlerClass=H)",
+            "TS(RequestHandlerClass=H)",
+            "class Mine(TS):",
+            "    pass",
+            "Mine(('10.0.0.1', 1), H)",
+        ]) + "\n")
+        self.assertEqual(sorted(line for _, line in self.hits("loopback-bind")), [4, 6, 7, 10])
+
+    # N06 -------------------------------------------------------------------------------------------
+    def test_portal_scans_nested_modules_and_scripts(self) -> None:
+        self.write("apps/portal/sub/__init__.py", "")
+        self.write("apps/portal/sub/helpers.py", "from packages.research_core.store import Store\n"
+                                                 "from ..build import build\nfrom ...api import server\n")
+        self.write("apps/portal/assets/extra.js", "\n".join([
+            "fetch /* split */ (url);",
+            "window['fetch'](url);",
+            "globalThis[\"eval\"](code);",
+            "self['XMLHttpRequest'];",
+            "el['innerHTML'] = html;",
+            "el.outerHTML = html;",
+            "import('./mod.js');",
+            "const ok = 'fine';",
+        ]) + "\n")
+        found = sorted(set(self.hits("portal-boundary")))
+        self.assertEqual(found, [("apps/portal/assets/extra.js", n) for n in range(1, 8)]
+                         + [("apps/portal/sub/helpers.py", 1), ("apps/portal/sub/helpers.py", 3)])
+
+    # N07 / N08 -------------------------------------------------------------------------------------
+    def test_private_lab_directory_at_any_depth(self) -> None:
+        flagged = {v.path for v in inv.check_private_artifacts(["apps/.lab/state.json", "x/y/.lab/z", "a/lab/b"])}
+        self.assertEqual(flagged, {"apps/.lab/state.json", "x/y/.lab/z"})
+
+    def test_large_and_non_utf8_text_files_are_still_scanned(self) -> None:
+        secret = "ghp_" + "Q" * 36
+        big = self.root / "apps" / "big.txt"
+        with big.open("w", encoding="utf-8") as stream:
+            for _ in range(70_000):
+                stream.write("x" * 63 + "\n")
+            stream.write(f"tail {secret}\n")
+        self.assertGreater(big.stat().st_size, 4 * 1024 * 1024)
+        (self.root / "apps" / "latin1.txt").write_bytes(b"caf\xe9 " + secret.encode() + b"\n")
+        self.assertEqual(sorted(self.hits("secret")), [("apps/big.txt", 70_001), ("apps/latin1.txt", 1)])
+
+    def test_examples_are_in_python_scope(self) -> None:
+        self.write("examples/loader.py", "import yaml\n")
+        self.assertEqual(self.hits("stdlib-only-runtime"), [("examples/loader.py", 1)])
+
+    # N15–N17 ---------------------------------------------------------------------------------------
+    def test_comment_stripper_keeps_regexes_and_urls(self) -> None:
+        strip = inv.strip_js_comments
+        self.assertIn("fetch(u)", strip("const r = /[/]/; fetch(u)\n"))
+        self.assertIn("fetch(u)", strip("const r = /https?:\\/\\//i; fetch(u)\n"))
+        self.assertIn("fetch(u)", strip("<a>See https://example.org</a>; fetch(u)\n"))
+        self.assertIn("fetch(u)", strip("x = a / b / c; fetch(u)\n"))
+        self.assertNotIn("fetch", strip("x = 1 // fetch(u)\n/* fetch(u) */\n"))
+        self.assertEqual(strip("a\n// b\nc /* d\ne */ f\n").count("\n"), 4)
+
+    def test_ui_xhr_bracket_access_regex_and_url_text(self) -> None:
+        self.write(f"{SRC}/components/Sneaky.tsx", "\n".join([
+            "const r = /[/]/; fetch(u);",
+            "<a>https://example.org</a>; new XMLHttpRequest();",
+            "window['fetch'](u);",
+            "el['innerHTML'] = h;",
+            "props[\"dangerouslySetInnerHTML\"] = h;",
+            "globalThis[`eval`](s);",
+            "const safe = items['label'];",
+        ]) + "\n")
+        found = sorted({(v.line, v.rule) for v in self.check() if v.path.endswith("Sneaky.tsx")})
+        self.assertEqual(found, [(1, "ui-egress"), (2, "ui-egress"), (3, "ui-egress"), (4, "ui-raw-html"),
+                                 (5, "ui-raw-html"), (6, "ui-raw-html")])
+
+    def test_raw_controls_after_text_and_total_ceiling(self) -> None:
+        self.write(f"{SRC}/components/T.tsx", "export const T = () => <p>Save<button>x</button>"
+                                              "<inputs /><input/></p>;\n")
+        self.assertEqual(inv.raw_control_counts(self.root, self.tracked()), {f"{SRC}/components/T.tsx": 2})
+        found = inv.check_ui_raw_controls(self.root, self.tracked(), {f"{SRC}/components/T.tsx": 2}, 1)
+        self.assertEqual([v.path for v in found], [SRC])
+        self.assertIn("RAW_CONTROL_MAX_TOTAL", found[0].message)
+        stale = inv.check_ui_raw_controls(self.root, self.tracked(), {f"{SRC}/components/T.tsx": 2}, 5)
+        self.assertEqual([v.path for v in stale], [SRC])
+        self.assertIn("lower the ceiling", stale[0].message)
+
+    def test_template_literal_imports_and_string_only_focus_trap(self) -> None:
+        self.write(f"{SRC}/components/Lazy.tsx", "const m = import(`../design-system/primitives/${name}`);\n"
+                                                 "const n = require('../design-system/primitives/x');\n")
+        self.write(f"{SRC}/components/Fake.tsx", "const hint = 'useFocusTrap(ref)';\n// useFocusTrap(ref)\n"
+                                                 "<div role=\"dialog\" />\n")
+        self.assertEqual(sorted(self.hits("ds-boundary")), [(f"{SRC}/components/Lazy.tsx", 1),
+                                                            (f"{SRC}/components/Lazy.tsx", 2)])
+        self.assertEqual(self.hits("overlay-trap"), [(f"{SRC}/components/Fake.tsx", 3)])
+
+    # N21 -------------------------------------------------------------------------------------------
+    def test_multiline_links_and_untracked_targets(self) -> None:
+        self.enterContext(mock.patch.object(inv, "DOC_BUDGET", {**FIXTURE_BUDGET, "guide/A.md": 999,
+                                                                "guide/B.md": 999}))
+        self.write("guide/B.md", "# Present\n")
+        self.write("guide/A.md", "See [a wrapped\nlink](B.md#present) and [another\nbroken one](C.md).\n\n"
+                                 "[local only](scratch.md)\n")
+        self.write("guide/scratch.md", "untracked\n")
+        tracked = [p for p in self.tracked() if p != "guide/scratch.md"]
+        violations = inv.check_doc_refs(self.root, tracked, set())
+        self.assertEqual(sorted((v.line, v.message) for v in violations),
+                         [(2, "C.md -> link target does not exist"),
+                          (5, "scratch.md -> link target is not tracked by git")])
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -600,12 +813,62 @@ class DomainScopeTests(unittest.TestCase):  # N09
         self.assertEqual([item["id"] for item in domains.DOMAIN_PRESETS],
                          ["world_models", "materials_science", "computational_neuroscience"], self.SCOPE_MESSAGE)
         schema_path = ROOT / "schemas" / "research-project.schema.json"
-        if schema_path.exists():
-            schema = json.loads(schema_path.read_text(encoding="utf-8"))
-            # Pinned as found: the schema still lists a sixth, pre-existing domain that the runtime registry
-            # does not offer. Changing either side requires the same scope review.
-            self.assertEqual(schema["properties"]["domain"]["enum"],
-                             [*DOMAINS, "civilian_manufacturing_metrology"], self.SCOPE_MESSAGE)
+        self.assertTrue(schema_path.is_file(), "the research-project schema must exist")
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        # Pinned as found: the schema still lists a sixth, pre-existing domain that the runtime registry
+        # does not offer. Changing either side requires the same scope review.
+        self.assertEqual(schema["properties"]["domain"]["enum"],
+                         [*DOMAINS, "civilian_manufacturing_metrology"], self.SCOPE_MESSAGE)
+
+
+def _seed_value(declared: str) -> object:
+    declared = declared.upper()
+    if "INT" in declared:
+        return 1
+    if any(word in declared for word in ("REAL", "FLOA", "DOUB")):
+        return 1.0
+    if "BLOB" in declared:
+        return b"x"
+    return "{}"
+
+
+def append_only_problems(conn: sqlite3.Connection) -> list[str]:
+    """Seed one row in every application table, then prove UPDATE and DELETE are refused and the row survives.
+
+    Tables are enumerated dynamically; ``sqlite\\_%`` is escaped so only SQLite's internal tables are skipped.
+    CHECK and foreign-key constraints are disabled for seeding only; the append-only triggers stay active.
+    """
+    problems = []
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("PRAGMA ignore_check_constraints = ON")
+    tables = [row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")]
+    if not tables:
+        return ["no application tables"]
+    for table in tables:
+        quoted = '"' + table.replace('"', '""') + '"'
+        columns = [row for row in conn.execute(f"PRAGMA table_xinfo({quoted})") if row[6] == 0]
+        names = ", ".join('"' + c[1].replace('"', '""') + '"' for c in columns)
+        try:
+            conn.execute(f"INSERT INTO {quoted} ({names}) VALUES ({', '.join('?' * len(columns))})",
+                         [_seed_value(c[2] or "") for c in columns])
+            conn.commit()
+        except sqlite3.DatabaseError as exc:
+            problems.append(f"{table}: could not seed a row ({exc})")
+            continue
+        statements = [("UPDATE " + column[1], f'UPDATE {quoted} SET "{column[1].replace(chr(34), chr(34) * 2)}" = '
+                       f'"{column[1].replace(chr(34), chr(34) * 2)}"') for column in columns]  # every column
+        for action, statement in (*statements, ("DELETE", f"DELETE FROM {quoted}")):
+            try:
+                conn.execute(statement)
+                conn.commit()
+            except sqlite3.DatabaseError:
+                conn.rollback()
+            else:
+                problems.append(f"{table}: {action} was allowed")
+        if conn.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0] != 1:
+            problems.append(f"{table}: seeded row did not survive")
+    return problems
 
 
 class AppendOnlyTableTests(unittest.TestCase):  # N10
@@ -620,16 +883,27 @@ class AppendOnlyTableTests(unittest.TestCase):  # N10
                          "metadata": store.directory / "crossref-v1.sqlite3"}
             for label, path in databases.items():
                 with self.subTest(database=label), contextlib.closing(sqlite3.connect(path)) as conn:
-                    tables = [row[0] for row in conn.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-                    self.assertTrue(tables, f"{label} database has no tables")
-                    triggers = conn.execute("SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger'").fetchall()
-                    for table in tables:
-                        for action in ("UPDATE", "DELETE"):
-                            guarded = [sql for name, sql in triggers if name == table
-                                       and re.search(rf"\bBEFORE\s+{action}\s+ON\s+\"?{table}\"?\b", sql, re.I)
-                                       and re.search(r"RAISE\s*\(\s*ABORT", sql, re.I)]
-                            self.assertTrue(guarded, f"{label}.{table} lacks a BEFORE {action} abort trigger")
+                    self.assertEqual(append_only_problems(conn), [])
+
+    def test_probe_catches_inert_triggers_and_sqlite_prefixed_names(self) -> None:
+        with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+            conn.executescript("""
+                CREATE TABLE guarded (id INTEGER PRIMARY KEY, body TEXT NOT NULL CHECK (json_valid(body) AND 0));
+                CREATE TRIGGER g_u BEFORE UPDATE ON guarded BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+                CREATE TRIGGER g_d BEFORE DELETE ON guarded BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+                CREATE TABLE inert (id INTEGER PRIMARY KEY);
+                CREATE TRIGGER i_u BEFORE UPDATE ON inert WHEN 0 BEGIN SELECT RAISE(ABORT, 'never'); END;
+                CREATE TRIGGER i_d BEFORE DELETE ON inert WHEN 0 BEGIN SELECT RAISE(ABORT, 'never'); END;
+                CREATE TABLE sqlitex_probe (value TEXT);
+                CREATE TABLE partial (id INTEGER PRIMARY KEY, body TEXT);
+                CREATE TRIGGER p_u BEFORE UPDATE OF id ON partial BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+                CREATE TRIGGER p_d BEFORE DELETE ON partial BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+            """)
+            problems = append_only_problems(conn)
+        self.assertEqual(problems, ["inert: UPDATE id was allowed", "inert: DELETE was allowed",
+                                    "inert: seeded row did not survive", "partial: UPDATE body was allowed",
+                                    "sqlitex_probe: UPDATE value was allowed", "sqlitex_probe: DELETE was allowed",
+                                    "sqlitex_probe: seeded row did not survive"])
 
 
 def wire_request(store: Store, raw: bytes, token: str) -> tuple[int, dict[str, list[str]], str]:
@@ -703,19 +977,67 @@ POST_ROUTES = [
 ]
 
 
-def routes(function: str) -> list[str]:
-    """Route literals and ``re.fullmatch`` patterns compared against ``path`` in a LabHandler method."""
-    tree = ast.parse((ROOT / "apps" / "api" / "server.py").read_text(encoding="utf-8"))
-    method = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == function)
-    found = []
+# Every other use of `path`/`self.path` in the dispatchers. A new dispatch form (`path in (...)`,
+# `path.startswith(...)`, a fullmatch outside /api/) changes this list and fails the snapshot.
+OTHER_PATH_USES = {
+    "route_get": [
+        "len(self.path)", "path != '/'", "path = parsed.path",
+        "path in ('/', '/discover', '/projects', '/inputs', '/runs', '/reviews', '/activity', '/settings')",
+        "path.startswith('/api/')",
+        "re.fullmatch('/projects/[a-zA-Z0-9_-]+(?:/(?:evidence|records|manuscript|records/[a-zA-Z0-9_-]+))?', path)",
+        "self._serve_static(path)", "self.path.startswith('/')", "self.path.startswith('//')", "urlsplit(self.path)",
+    ],
+    "route_post": ["len(self.path)", "path = urlsplit(self.path).path", "self.path.startswith('/api/v1/')",
+                   "urlsplit(self.path)"],
+}
+
+
+def route_uses(function: str, source: str | None = None) -> tuple[list[str], list[str]]:
+    """``(routes, other_uses)`` for a LabHandler dispatcher: routes are ``<path> == "/api/..."`` literals and
+    ``re.fullmatch("/api/...", <path>)`` patterns, where ``<path>`` is the local ``path`` or any ``.path``
+    attribute; every other use is returned verbatim."""
+    source = source if source is not None else (ROOT / "apps" / "api" / "server.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == function)
+    parents = {child: node for node in ast.walk(method) for child in ast.iter_child_nodes(node)}
+    routes, other = [], []
     for node in ast.walk(method):
-        if (isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "path"
-                and isinstance(node.ops[0], ast.Eq) and isinstance(node.comparators[0], ast.Constant)):
-            found.append(node.comparators[0].value)
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "fullmatch"
-              and node.args and isinstance(node.args[0], ast.Constant)):
-            found.append(node.args[0].value)
-    return sorted(route for route in found if route.startswith("/api/"))
+        # `path`, `self.path`, `parsed.path`, `urlsplit(...).path`: any route-bearing expression.
+        is_path = (isinstance(node, ast.Name) and node.id == "path" and isinstance(node.ctx, ast.Load)) or (
+            isinstance(node, ast.Attribute) and node.attr == "path" and isinstance(node.ctx, ast.Load))
+        if not is_path:
+            continue
+        parent = parents[node]
+        if (isinstance(parent, ast.Compare) and parent.left is node and len(parent.ops) == 1
+                and isinstance(parent.ops[0], ast.Eq) and isinstance(parent.comparators[0], ast.Constant)
+                and str(parent.comparators[0].value).startswith("/api/")):
+            routes.append(parent.comparators[0].value)
+        elif (isinstance(parent, ast.Call) and isinstance(parent.func, ast.Attribute)
+              and parent.func.attr == "fullmatch" and len(parent.args) == 2 and parent.args[1] is node
+              and isinstance(parent.args[0], ast.Constant) and str(parent.args[0].value).startswith("/api/")):
+            routes.append(parent.args[0].value)
+        else:
+            if isinstance(parent, ast.Attribute) and isinstance(parents.get(parent), ast.Call) \
+                    and parents[parent].func is parent:
+                parent = parents[parent]
+            other.append(ast.unparse(parent))
+    return sorted(routes), sorted(other)
+
+
+def routes(function: str) -> list[str]:
+    return route_uses(function)[0]
+
+
+def expected_post_count() -> int:
+    """Concrete POST paths implied by POST_ROUTES: each `(a|b|c)` action group multiplies the count."""
+    total = 0
+    for pattern in POST_ROUTES:
+        count = 1
+        for group in re.findall(r"\(([^()]*)\)", pattern):
+            if re.fullmatch(r"[a-z-]+(?:\|[a-z-]+)+", group):
+                count *= len(group.split("|"))
+        total += count
+    return total
 
 
 class ApiSurfaceTests(ApiCase):  # N12
@@ -734,26 +1056,48 @@ class ApiSurfaceTests(ApiCase):  # N12
             self.assertRegex(path, f"^{pattern}$")
         return paths
 
-    def snapshot(self) -> tuple[list[str], list[str]]:
+    def snapshot(self) -> dict[str, str]:
+        """SHA-256 of every file under the lab directory: the journal, its WAL, artifacts and both caches."""
         directory = self.store.directory
-        files = sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*")
-                       if not p.name.endswith(("-wal", "-shm", "-journal")))
-        with contextlib.closing(sqlite3.connect(self.store.db_path)) as conn:
-            return files, list(conn.iterdump())
+        return {p.relative_to(directory).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(directory.rglob("*")) if p.is_file()}
 
     def test_api_routes_snapshot(self) -> None:
-        self.assertEqual(routes("route_get"), sorted(GET_ROUTES), "public API changed; update snapshot + ADR")
-        self.assertEqual(routes("route_post"), sorted(POST_ROUTES), "public API changed; update snapshot + ADR")
+        for function, pinned in (("route_get", GET_ROUTES), ("route_post", POST_ROUTES)):
+            found, other = route_uses(function)
+            self.assertEqual(found, sorted(pinned), f"{function}: public API changed; update snapshot + ADR")
+            self.assertEqual(other, sorted(OTHER_PATH_USES[function]),
+                             f"{function}: unrecognised path dispatch; extract it as a route or pin it")
+
+    def test_route_extractor_flags_unrecognised_dispatch(self) -> None:
+        source = ("class H:\n    def route_post(self):\n        parsed = urlsplit(self.path)\n"
+                  "        path = parsed.path\n"
+                  "        if path == '/api/v1/projects':\n            pass\n"
+                  "        if parsed.path == '/api/v1/hidden':\n            pass\n"
+                  "        if path in ('/api/v1/sneaky', '/api/v1/other'):\n            pass\n")
+        found, other = route_uses("route_post", source)
+        self.assertEqual(found, ["/api/v1/hidden", "/api/v1/projects"])
+        self.assertIn("path in ('/api/v1/sneaky', '/api/v1/other')", other)
 
     def test_every_post_route_requires_token(self) -> None:
         project = self.store.create_project(title="Guard", domain="hydrology", question="Guarded?",
                                             actor="operator", request_id="guard")
+        with ArxivLookup(self.store, transport=self.fail)._connection(write=True):
+            pass
+        with MetadataLookup(self.store)._connection(write=True):
+            pass
+        artifacts = self.store.directory / "exports"
+        artifacts.mkdir(exist_ok=True)
+        (artifacts / "bundle.json").write_text('{"kept": true}\n')
         expanded = [path for pattern in POST_ROUTES for path in self.expand(pattern, project["id"])]
-        self.assertEqual(len(expanded), 21)
+        self.assertEqual(len(expanded), expected_post_count(),
+                         "every pinned POST pattern and action alternative must expand to one concrete path")
+        self.assertEqual(len(set(expanded)), len(expanded))
         body = {"revision": project["revision"], "actor": "attacker", "request_id": "forged", "title": "x",
                 "domain": "hydrology", "question": "x", "decision": "accepted", "reason": "x", "method": "fixture",
                 "role": "critic", "content": {}, "report": {}, "rights_checked": True}
         before = self.snapshot()
+        self.assertTrue({"arxiv-v1.sqlite3", "crossref-v1.sqlite3", "exports/bundle.json"} <= set(before), before)
         for path in expanded:
             for token in (None, "wrong-token"):
                 with self.subTest(path=path, token=token):
@@ -824,20 +1168,113 @@ class OfflineSuiteTests(unittest.TestCase):  # N14
                     with socket.socket(socket.AF_UNIX) as client:
                         client.connect(path)
 
+    def test_datagram_and_reverse_lookups_are_guarded(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            for args in ((b"x", ("192.0.2.1", 53)), (b"x", 0, ("192.0.2.1", 53))):
+                with self.subTest(args=args), self.assertRaisesRegex(OSError, "live network blocked in tests"):
+                    udp.sendto(*args)
+            if hasattr(udp, "sendmsg"):
+                with self.assertRaisesRegex(OSError, "live network blocked in tests"):
+                    udp.sendmsg([b"x"], [], 0, ("192.0.2.1", 53))
+        for call in (lambda: socket.gethostbyaddr("8.8.8.8"), lambda: socket.gethostbyaddr("example.com"),
+                     lambda: socket.getnameinfo(("8.8.8.8", 53), 0)):
+            with self.assertRaisesRegex(OSError, "live network blocked in tests"):
+                call()
+        numeric = socket.NI_NUMERICHOST | socket.NI_NUMERICSERV
+        self.assertEqual(socket.getnameinfo(("127.0.0.1", 80), numeric), ("127.0.0.1", "80"))
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server, \
+                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+            server.bind(("127.0.0.1", 0))
+            server.settimeout(2)
+            client.sendto(b"ping", server.getsockname())
+            if hasattr(client, "sendmsg"):
+                client.sendmsg([b"pong"], [], 0, server.getsockname())
+            self.assertEqual(server.recvfrom(16)[0], b"ping")
+        if hasattr(socket, "AF_UNIX"):
+            with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as receiver, \
+                    socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+                path = os.path.join(tmp, "dgram")
+                receiver.bind(path)
+                receiver.settimeout(2)
+                sender.sendto(b"u", path)
+                self.assertEqual(receiver.recv(4), b"u")
+
     def test_makefile_discovers_from_the_top_level(self) -> None:
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
         self.assertIn("-m unittest discover -s tests -t . -v", makefile)
 
 
+def workflow_commands(text: str) -> list[str]:
+    """Executable shell lines of every ``run:`` step in a GitHub Actions workflow.
+
+    Handles ``run: cmd`` and block scalars (``run: |`` / ``run: >``), drops YAML and shell comments, blank lines
+    and ``echo``/``printf`` lines, so a gate mentioned only in a comment or a message does not count.
+    """
+    commands: list[str] = []
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        match = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*)$", lines[i])
+        i += 1
+        if not match:
+            continue
+        indent, value = len(match.group(1)), match.group(2).strip()
+        if value[:1] in ("|", ">"):
+            block: list[str] = []
+            while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent):
+                block.append(lines[i].strip())
+                i += 1
+        else:
+            block = [value]
+        for line in block:
+            line = re.sub(r"(^|\s)#.*$", "", line).strip()
+            if line and not re.match(r"(?:echo|printf)\b", line):
+                commands.append(line)
+    return commands
+
+
+REQUIRED_CI_GATES = {
+    "make check": r"^make check\b",
+    "design-token drift": r"^python3? scripts/build_tokens\.py --check\b",
+    "design-token lint": r"^python3? scripts/check_design_tokens\.py\b",
+    "dashboard typecheck": r"^npm --prefix apps/dashboard/web run typecheck\b",
+    "dashboard tests": r"^npm --prefix apps/dashboard/web test\b",
+    "browser smoke": r"^python3? -m tests\.browser_smoke\b",
+}
+
+
 class CiGateTests(unittest.TestCase):  # N18
+    def missing_gates(self, text: str) -> list[str]:
+        commands = workflow_commands(text)
+        return [gate for gate, pattern in REQUIRED_CI_GATES.items()
+                if not any(re.search(pattern, command) for command in commands)]
+
     def test_ci_workflow_runs_required_gates(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "verify.yml").read_text(encoding="utf-8")
-        for gate in ("make check", "scripts/build_tokens.py --check", "scripts/check_design_tokens.py",
-                     "run typecheck", "web test", "tests.browser_smoke", "permissions:"):
-            with self.subTest(gate=gate):
-                self.assertIn(gate, workflow)
-        self.assertRegex(workflow, r"(?m)^permissions:\s*\n\s+contents:\s*read\s*$")
-        self.assertNotRegex(workflow, r":\s*write\b")
+        self.assertEqual(self.missing_gates(workflow), [])
+        self.assertRegex(workflow, r"(?m)^permissions:\s*\n\s+contents:\s*read\s*(?:#.*)?$")
+        self.assertNotRegex(workflow, r"(?m)^[^#\n]*:\s*write\b")
+
+    def test_gates_in_comments_or_echo_do_not_count(self) -> None:
+        fake = "\n".join([
+            "permissions:",
+            "  contents: read",
+            "jobs:",
+            "  verify:",
+            "    steps:",
+            "      # - run: make check",
+            "      - run: echo make check",
+            "      - name: Pretend",
+            "        run: |",
+            "          # python scripts/build_tokens.py --check",
+            "          echo 'npm --prefix apps/dashboard/web test'",
+            "          true  # python -m tests.browser_smoke",
+            "      - run: python scripts/check_design_tokens.py",
+            "      - run: >",
+            "          npm --prefix apps/dashboard/web run typecheck",
+        ])
+        self.assertEqual(self.missing_gates(fake), ["make check", "design-token drift", "dashboard tests",
+                                                    "browser smoke"])
 
 
 if __name__ == "__main__":

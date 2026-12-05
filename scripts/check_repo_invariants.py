@@ -7,33 +7,42 @@ gates, domain scope) live in ``tests/test_repo_invariants.py``.
 
 Rules (``[rule]`` tag in each report line):
 
-- N01 ``stdlib-only-runtime``  — Python under apps/ packages/ workers/ scripts/ tests/ imports only
-  the standard library or first-party packages; ``pyproject.toml`` declares no dependencies.
-- N02 ``no-dynamic-exec``      — no ``eval``/``exec``/``compile``/``__import__``, ``os.system``/
-  ``popen``/``exec*``/``spawn*``/``posix_spawn*``/``fork``, ``pickle``/``marshal`` loads, or a
-  ``shell=`` keyword other than literal ``False``.
+- N01 ``stdlib-only-runtime``  — Python under apps/ packages/ workers/ scripts/ tests/ examples/
+  imports only the standard library or first-party packages; ``pyproject.toml`` declares no dependencies.
+- N02 ``no-dynamic-exec``      — no use (call or reference, including ``getattr(os, "system")`` and local
+  re-bindings such as ``s = os.system``) of ``eval``/``exec``/``compile``/``__import__``, ``os.system``/
+  ``popen``/``exec*``/``spawn*``/``posix_spawn*``/``fork``, ``pickle``/``marshal`` loads; no dynamic
+  ``getattr``/``vars``/``__dict__`` on sensitive modules, no ``__builtins__``, and no ``shell=`` other
+  than literal ``False``.
 - N03 ``process-spawn``        — ``subprocess``/``multiprocessing``/``pty`` only in the three worker
-  launchers (each ``subprocess.run`` passes literal ``env={}``, ``cwd="/"``, ``close_fds=True`` and a
-  ``timeout``) and in this script (a literal ``git ls-files`` argv only).
+  launchers (each ``subprocess.run``, aliased or not, passes literal ``env={}``, ``cwd="/"``,
+  ``close_fds=True`` and a bounded positive ``timeout``) and in this script (a literal
+  ``git [-C root] [-c core.fsmonitor=false] ls-files -flags`` argv with only ``SELF_SAFE_KWARGS``).
 - N04 ``network-egress``       — network modules only in the reviewed files of ``NETWORK_ALLOWLIST``;
-  discovery lookups issue literal ``"GET"`` requests only.
-- N05 ``loopback-bind``        — every ``*HTTPServer`` binds ``"127.0.0.1"``; no wildcard addresses.
-- N06 ``portal-boundary``      — the public portal builder takes no private-lab input and
-  ``portal.js`` makes no network call or raw-HTML write.
+  discovery lookups send ``.request``/``.putrequest`` with a literal ``"GET"`` (positional or ``method=``).
+- N05 ``loopback-bind``        — every ``*HTTPServer`` (also via aliases and subclasses) binds
+  ``"127.0.0.1"`` positionally or via ``server_address=``; no wildcard addresses.
+- N06 ``portal-boundary``      — no module under apps/portal/ takes private-lab input, and no portal
+  script makes a network call, writes raw HTML or reaches a sink by bracket access (``window["fetch"]``).
 - ``unscanned-source``          — tracked Python under a skipped directory name (``venv/``,
   ``node_modules/``) is reported instead of silently escaping N01–N06.
-- N07 ``private-artifact``     — no tracked ``.env``, key, database or private lab directory.
-- N08 ``secret``               — no tracked credential patterns or personal home-directory paths.
-- N15 ``ui-raw-html`` / ``ui-egress`` — no raw-HTML sinks or dynamic code in the dashboard; network
-  calls only in ``src/api.ts``.
-- N16 ``ui-raw-control``       — raw ``<button|input|select|textarea>`` counts never grow (ratchet).
+- N07 ``private-artifact``     — no tracked ``.env``, key, database, top-level private directory or
+  ``.lab/`` at any depth.
+- N08 ``secret``               — no tracked credential patterns or personal home-directory paths; text
+  files of any size are streamed line by line (only binary files are skipped).
+- N15 ``ui-raw-html`` / ``ui-egress`` — no raw-HTML sinks or dynamic code in the dashboard (bracket access
+  included); ``fetch``/``XMLHttpRequest``/``WebSocket``/``EventSource``/``sendBeacon`` only in
+  ``src/api.ts``. Comments are stripped with a lexer that understands strings, regex literals and URLs.
+- N16 ``ui-raw-control``       — raw ``<button|input|select|textarea>`` counts never grow: per file
+  (``RAW_CONTROL_BASELINE``) and in total (``RAW_CONTROL_MAX_TOTAL``); both ratchets only go down.
 - N17 ``ds-boundary`` / ``overlay-trap`` / ``typography`` — primitives via the design-system barrel
-  (tests included),
-  dialogs use ``useFocusTrap``, ``index.css`` keeps Korean line breaking and tabular numerals.
+  (tests and template-literal imports included), dialogs call ``useFocusTrap`` in code (not a string or
+  comment), ``index.css`` keeps Korean line breaking and tabular numerals.
 - N20 ``doc-allowlist`` / ``doc-budget`` — tracked Markdown and agent rule/skill files are pinned with
   per-file byte ceilings; README/AGENTS/SECURITY/CONTRIBUTING/LICENSE exist.
-- N21 ``doc-ref``              — relative Markdown links, ``#anchors``, test-module references and
-  ``docs/*.md`` references in Python resolve (``LEGACY_KNOWN_BROKEN_REFS`` is a shrinking ratchet).
+- N21 ``doc-ref``              — relative Markdown links (including link text wrapped over lines) resolve
+  to git-tracked files, ``#anchors`` to headings, and test-module and ``docs/*.md`` references exist
+  (``LEGACY_KNOWN_BROKEN_REFS`` is a shrinking ratchet).
 
 Fail closed: a missing required path, a symlink in a scanned tree or tracked path, an unparsable file,
 or a failing ``git ls-files`` is itself a violation.
@@ -62,7 +71,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PY_TREES = ("apps", "packages", "workers", "scripts", "tests")
+PY_TREES = ("apps", "packages", "workers", "scripts", "tests", "examples")
 RUNTIME_TREES = ("apps", "packages", "workers", "scripts")
 FIRST_PARTY = {"apps", "packages", "workers", "scripts", "tests", "examples"}
 EXCLUDED_DIRS = {
@@ -85,11 +94,17 @@ BANNED_CALLS = {
     "marshal.loads", "builtins.eval", "builtins.exec", "builtins.compile", "builtins.__import__",
 }
 BANNED_CALL_PREFIXES = ("os.exec", "os.spawn", "os.posix_spawn")
+# Modules whose attributes may not be fetched dynamically (``getattr(os, name)``) or via ``__dict__``.
+SENSITIVE_MODULES = {"os", "subprocess", "pickle", "marshal", "builtins", "multiprocessing", "pty", "importlib"}
 
 # N03
 SPAWN_MODULES = {"subprocess", "multiprocessing", "pty"}
 WORKER_LAUNCHERS = {"workers/fixture.py", "workers/camels_kr.py", "workers/variable_stars.py"}
 SELF_PATH = "scripts/check_repo_invariants.py"
+SELF_SAFE_KWARGS = {"capture_output", "text", "check", "encoding", "errors", "timeout"}
+# Git global options this script may pass before ``ls-files``: ``-C str(<name>)`` (``--root``; ``cwd=`` is not
+# allowed) and disabling fsmonitor so an untrusted checkout's config cannot run a command while it is listed.
+SELF_GIT_OPTIONS = {"-C": None, "-c": "core.fsmonitor=false"}
 
 # N04
 NETWORK_MODULES = (
@@ -104,6 +119,8 @@ NETWORK_ALLOWLIST: dict[str, set[str]] = {
     "apps/api/server.py": {"http.server"},
 }
 GET_ONLY_FILES = {"packages/discovery/arxiv.py", "packages/discovery/metadata.py"}
+HTTP_METHOD_CALLS = {"request", "putrequest"}
+HTTP_VERBS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"}
 
 # N05
 WILDCARD_HOSTS = {"0.0.0.0", "::"}
@@ -114,10 +131,27 @@ PORTAL_FORBIDDEN_NAMES = {
     "Store", "workflow", "workbench", "workspace", "config", "providers", "arxiv", "metadata", "synthesis",
 }
 PORTAL_STORE_NAMES = {"DOMAINS"}
-PORTAL_JS_FORBIDDEN = ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "eval(", "new Function", "innerHTML")
+PORTAL_JS_FORBIDDEN = (
+    ("fetch(", re.compile(r"(?<![\w$])fetch\s*\(")),
+    ("XMLHttpRequest", re.compile(r"\bXMLHttpRequest\b")),
+    ("WebSocket", re.compile(r"\bWebSocket\b")),
+    ("EventSource", re.compile(r"\bEventSource\b")),
+    ("sendBeacon", re.compile(r"\bsendBeacon\b")),
+    ("eval(", re.compile(r"(?<![\w$.])eval\s*\(")),
+    ("new Function", re.compile(r"\bnew\s+Function\b")),
+    ("innerHTML", re.compile(r"\b(?:inner|outer)HTML\b")),
+    ("insertAdjacentHTML", re.compile(r"\binsertAdjacentHTML\b")),
+    ("document.write", re.compile(r"\bdocument\s*\.\s*write(?:ln)?\b")),
+    ("import(", re.compile(r"(?<![\w$.])import\s*\(")),
+)
+# Bracket access to a forbidden global or sink: window["fetch"], globalThis['eval'], el["innerHTML"].
+JS_BRACKET_NAMES = ("fetch", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "eval", "Function",
+                    "innerHTML", "outerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML", "write")
+JS_BRACKET_RE = re.compile(r"\[\s*(['\"`])(" + "|".join(JS_BRACKET_NAMES) + r")\1\s*\]")
 
 # N07
 PRIVATE_TOP_DIRS = {".lab", "data", "outputs", "artifacts", "exports", "uploads", "work"}
+PRIVATE_ANY_DIRS = {".lab"}  # a private lab directory is rejected at any depth
 PRIVATE_NAME_RE = re.compile(r"(?:^\.env(?:\..*)?$|\.(?:pem|key)$|\.(?:sqlite\d*|db)(?:$|[-.]))", re.I)
 PRIVATE_NAME_ALLOWLIST = {".env.example"}
 
@@ -132,7 +166,7 @@ SECRET_PATTERNS = (
 )
 HOME_PATH_RE = re.compile(r"/(?:home|Users)/[A-Za-z0-9._-]+/")
 HOME_PATH_EXEMPT = ("tests/", "apps/dashboard/static/", "apps/dashboard/web/package-lock.json")
-MAX_SCAN_BYTES = 4 * 1024 * 1024
+BINARY_SNIFF_BYTES = 8192
 
 # N15
 UI_EXCLUDED_DIRS = {"__tests__", "test"}
@@ -141,9 +175,14 @@ UI_HTML_SINKS = (
     (".innerHTML", re.compile(r"\.innerHTML\b")),
     ("eval(", re.compile(r"(?<![\w$.])eval\s*\(")),
     ("new Function(", re.compile(r"\bnew\s+Function\s*\(")),
+    ("bracketed sink", re.compile(r"\[\s*(['\"`])(?:dangerouslySetInnerHTML|innerHTML|outerHTML|"
+                                  r"insertAdjacentHTML|eval|Function)\1\s*\]")),
 )
 UI_EGRESS = (
     ("fetch(", re.compile(r"(?<![\w$])fetch\s*\(")),
+    ("XMLHttpRequest", re.compile(r"\bXMLHttpRequest\b")),
+    ("bracketed egress", re.compile(r"\[\s*(['\"`])(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)"
+                                    r"\1\s*\]")),
     ("WebSocket", re.compile(r"\bWebSocket\b")),
     ("EventSource", re.compile(r"\bEventSource\b")),
     ("sendBeacon", re.compile(r"\bsendBeacon\b")),
@@ -151,7 +190,8 @@ UI_EGRESS = (
 UI_EGRESS_ALLOWED = {f"{UI_SRC}/api.ts"}
 
 # N16 — exact per-file counts on the Stage 2 baseline. Lower an entry when a file improves; never raise one.
-RAW_CONTROL_RE = re.compile(r"(?<![\w.$])<(?:button|input|select|textarea)\b")
+# A JSX opening tag, also directly after text (`Save<button>`); `a.<input` and `<inputs` do not count.
+RAW_CONTROL_RE = re.compile(r"(?<![.$])<(?:button|input|select|textarea)(?=[\s/>])")
 RAW_CONTROL_EXEMPT = {f"{UI_SRC}/pages/DesignSystemShowcasePage.tsx"}
 RAW_CONTROL_BASELINE: dict[str, int] = {
     "apps/dashboard/web/src/components/CommandPalette.tsx": 2,
@@ -176,11 +216,14 @@ RAW_CONTROL_BASELINE: dict[str, int] = {
     "apps/dashboard/web/src/components/workbench/StructuredClaimsEditor.tsx": 1,
     "apps/dashboard/web/src/pages/ProjectsPage.tsx": 2,
 }
+# The total may never exceed this either (sum of the per-file baseline). Lower both when a file improves.
+RAW_CONTROL_MAX_TOTAL = 37
 
 # N17
 DS_DIR = f"{UI_SRC}/design-system/"
 DS_DEEP_IMPORT_ALLOWED = {f"{UI_SRC}/pages/DesignSystemShowcasePage.tsx"}
-DS_DEEP_IMPORT_RE = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*)['"][^'"]*design-system/primitives""")
+DS_DEEP_IMPORT_RE = re.compile(
+    r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"`][^'"`]*design-system/primitives""")
 OVERLAY_RE = re.compile(r"""\brole\s*=\s*\{?\s*['"](?:dialog|alertdialog)['"]|\baria-modal\b""")
 FOCUS_TRAP_RE = re.compile(r"\buseFocusTrap\s*\(")
 TYPOGRAPHY_REQUIRED = (re.compile(r"word-break\s*:\s*keep-all"), re.compile(r"tabular-nums"))
@@ -234,7 +277,9 @@ LEGACY_KNOWN_BROKEN_REFS: set[tuple[str, str]] = {
     ("docs/VARIABLE_STARS_PILOT.md", "#integration-pending"),
     ("docs/DASHBOARD.md", "tests.test_dashboard_languages"),
 }
-MD_LINK_RE = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
+# Link text may wrap onto following lines but not across a blank line (a paragraph break).
+MD_LINK_RE = re.compile(r"!?\[(?:[^\[\]\n]|\n(?!\s*\n)|\[[^\[\]]*\])*\]\(\s*(<[^>\n]*>|[^)\s]+)"
+                        r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
 MD_REFDEF_RE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
 MD_HTML_ANCHOR_RE = re.compile(r"""<a\s+[^>]*?(?:name|id)\s*=\s*["']([^"']+)["']""", re.I)
 MD_HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -310,7 +355,7 @@ def collect(root: Path) -> tuple[list[str], list[Violation]]:
 def git_tracked(root: Path) -> list[str] | None:
     """Tracked paths relative to ``root``; None when git is unavailable or fails (callers fail closed)."""
     try:
-        result = subprocess.run(["git", "ls-files", "-z", "--cached"], cwd=root,
+        result = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(root), "ls-files", "-z", "--cached"],
                                 capture_output=True, check=False, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -323,17 +368,32 @@ def git_tracked(root: Path) -> list[str] | None:
     return sorted(name for name in names if name)
 
 
+def _is_binary(path: Path) -> bool:
+    with path.open("rb") as stream:
+        return b"\0" in stream.read(BINARY_SNIFF_BYTES)
+
+
 def _read_text(root: Path, rel: str) -> str | None:
+    """Whole text of a tracked file (any size; undecodable bytes replaced); None only for binary or unreadable."""
+    path = root / rel
     try:
-        raw = (root / rel).read_bytes()
+        if _is_binary(path):
+            return None
+        return path.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         return None
-    if len(raw) > MAX_SCAN_BYTES or b"\0" in raw[:8192]:
-        return None
+
+
+def _iter_text_lines(path: Path):
+    """Stream ``(line_number, text)`` of a text file of any size; binary files (NUL bytes) yield nothing."""
     try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+        if _is_binary(path):
+            return
+        with path.open("rb") as stream:
+            for number, raw in enumerate(stream, 1):
+                yield number, raw.decode("utf-8", errors="replace")
+    except OSError:
+        return
 
 
 def _tracked_problems(root: Path, tracked: list[str]) -> list[Violation]:
@@ -367,8 +427,7 @@ def _py_files(files: list[str], trees: tuple[str, ...]) -> list[str]:
     return [rel for rel in files if rel.endswith(".py") and _in_tree(rel, trees)]
 
 
-def _aliases(tree: ast.AST) -> dict[str, str]:
-    """Map local names bound by imports to fully qualified names (``sp`` -> ``subprocess``)."""
+def _import_aliases(tree: ast.AST) -> dict[str, str]:
     names: dict[str, str] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -384,15 +443,57 @@ def _aliases(tree: ast.AST) -> dict[str, str]:
     return names
 
 
+def _aliases(tree: ast.AST) -> dict[str, str]:
+    """Map local names to fully qualified names: imports (``sp`` -> ``subprocess``) and simple local
+    re-bindings of imported or banned-builtin objects (``fn = subprocess.run``, ``s = getattr(os, "system")``,
+    ``e = eval``). Scope is the whole module: a conservative over-approximation."""
+    names = _import_aliases(tree)
+    roots = {value.split(".")[0] for value in names.values()} | {"builtins"}
+    bindings: list[tuple[str, ast.AST]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            bindings += [(t.id, node.value) for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and isinstance(node.target, ast.Name) and node.value:
+            bindings.append((node.target.id, node.value))
+    for _ in range(8):  # fixed point over chains such as a = os; b = a.system
+        changed = False
+        for name, value in bindings:
+            resolved = _qualname(value, names)
+            if resolved and resolved.split(".")[0] in roots and names.get(name) != resolved:
+                names[name] = resolved
+                changed = True
+        if not changed:
+            break
+    return names
+
+
 def _qualname(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Dotted name of an expression, resolving aliases, unshadowed banned builtins and ``getattr(x, "y")``."""
     parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
+    while True:
+        if isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"
+              and "getattr" not in aliases and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
+              and isinstance(node.args[1].value, str)):
+            parts.append(node.args[1].value)
+            node = node.args[0]
+        else:
+            break
     if not isinstance(node, ast.Name):
         return None
-    base = aliases.get(node.id, node.id)
+    if node.id in aliases:
+        base = aliases[node.id]
+    elif node.id in BANNED_BUILTINS:
+        base = f"builtins.{node.id}"
+    else:
+        base = node.id
     return ".".join([base, *reversed(parts)])
+
+
+def _banned(name: str | None) -> bool:
+    return bool(name) and (name in BANNED_CALLS or name.startswith(BANNED_CALL_PREFIXES))
 
 
 def _imported_modules(tree: ast.AST) -> list[tuple[int, str, int]]:
@@ -468,21 +569,47 @@ def check_dynamic_exec(root: Path, files: list[str]) -> list[Violation]:
             continue
         aliases = _aliases(tree)
         for node in ast.walk(tree):
+            # Any reference counts, not only a direct call: `s = os.system; s()` is caught at both lines.
+            if isinstance(node, (ast.Name, ast.Attribute, ast.Call)) and not isinstance(
+                    getattr(node, "ctx", None), (ast.Store, ast.Del)):
+                name = _qualname(node, aliases)
+                if _banned(name):
+                    out.append(Violation(rel, node.lineno, "no-dynamic-exec", f"use of '{name}'"))
+            if isinstance(node, ast.Name) and node.id == "__builtins__":
+                out.append(Violation(rel, node.lineno, "no-dynamic-exec", "use of '__builtins__'"))
+            if (isinstance(node, ast.Attribute) and node.attr == "__dict__"
+                    and (_qualname(node.value, aliases) or "").split(".")[0] in SENSITIVE_MODULES):
+                out.append(Violation(rel, node.lineno, "no-dynamic-exec", "dynamic access to a sensitive module"))
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
-            name = _qualname(func, aliases)
-            if isinstance(func, ast.Name) and func.id in BANNED_BUILTINS and func.id not in aliases:
-                out.append(Violation(rel, node.lineno, "no-dynamic-exec", f"call to builtin '{func.id}'"))
-            elif name and (name in BANNED_CALLS or name.startswith(BANNED_CALL_PREFIXES)):
-                out.append(Violation(rel, node.lineno, "no-dynamic-exec", f"call to '{name}'"))
+            if (isinstance(func, ast.Name) and func.id in ("getattr", "vars") and func.id not in aliases
+                    and node.args and (_qualname(node.args[0], aliases) or "").split(".")[0] in SENSITIVE_MODULES
+                    and not (func.id == "getattr" and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
+                             and isinstance(node.args[1].value, str))):
+                out.append(Violation(rel, node.lineno, "no-dynamic-exec",
+                                     f"dynamic {func.id}() on sensitive module '{_qualname(node.args[0], aliases)}'"))
             shell = _kw(node, "shell")
             if shell is not None and not _const(shell.value, False):
                 out.append(Violation(rel, node.lineno, "no-dynamic-exec", "shell= must be literal False"))
     return out
 
 
-def _worker_run_problems(call: ast.Call) -> list[str]:
+def _module_constants(tree: ast.Module) -> dict[str, object]:
+    found: dict[str, object] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    found[target.id] = node.value.value
+    return found
+
+
+def _positive_number(value: object) -> bool:
+    return type(value) in (int, float) and value > 0 and value == value and value != float("inf")
+
+
+def _worker_run_problems(call: ast.Call, constants: dict[str, object]) -> list[str]:
     problems = []
     env = _kw(call, "env")
     if env is None or not (isinstance(env.value, ast.Dict) and not env.value.keys):
@@ -491,8 +618,16 @@ def _worker_run_problems(call: ast.Call) -> list[str]:
         problems.append('cwd="/"')
     if not _const(getattr(_kw(call, "close_fds"), "value", None), True):
         problems.append("close_fds=True")
-    if _kw(call, "timeout") is None:
-        problems.append("timeout=")
+    timeout = _kw(call, "timeout")
+    value = getattr(timeout, "value", None)
+    if isinstance(value, ast.Constant):
+        bounded = _positive_number(value.value)
+    elif isinstance(value, ast.Name):
+        bounded = _positive_number(constants.get(value.id))
+    else:
+        bounded = False
+    if not bounded:
+        problems.append("a bounded timeout= (positive number or module-level positive constant)")
     if _kw(call, "shell") is not None:
         problems.append("no shell=")
     if any(kw.arg is None for kw in call.keywords):
@@ -501,11 +636,32 @@ def _worker_run_problems(call: ast.Call) -> list[str]:
 
 
 def _is_git_ls_files_argv(call: ast.Call) -> bool:
-    if not call.args or not isinstance(call.args[0], ast.List):
+    """Literal ``["git", [-C <root>] [-c core.fsmonitor=false], "ls-files", "-flag", ...]`` only."""
+    if len(call.args) != 1 or not isinstance(call.args[0], ast.List):
         return False
     elts = call.args[0].elts
-    return (len(elts) >= 2 and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in elts)
-            and elts[0].value == "git" and elts[1].value == "ls-files")
+    if not elts or not _const(elts[0], "git"):
+        return False
+    i = 1
+    while i + 1 < len(elts) and isinstance(elts[i], ast.Constant) and elts[i].value in SELF_GIT_OPTIONS:
+        expected = SELF_GIT_OPTIONS[elts[i].value]
+        value = elts[i + 1]
+        if expected is None:  # -C: only str(<plain name>), e.g. str(root)
+            if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "str"
+                    and len(value.args) == 1 and not value.keywords and isinstance(value.args[0], ast.Name)):
+                return False
+        elif not _const(value, expected):
+            return False
+        i += 2
+    if i >= len(elts) or not _const(elts[i], "ls-files"):
+        return False
+    return all(isinstance(e, ast.Constant) and isinstance(e.value, str) and e.value.startswith("-")
+               for e in elts[i + 1:])
+
+
+def _self_call_ok(name: str, call: ast.Call) -> bool:
+    return (name in ("subprocess.run", "subprocess.check_output") and _is_git_ls_files_argv(call)
+            and all(kw.arg in SELF_SAFE_KWARGS for kw in call.keywords))
 
 
 def check_process_spawn(root: Path, files: list[str]) -> list[Violation]:
@@ -523,6 +679,7 @@ def check_process_spawn(root: Path, files: list[str]) -> list[Violation]:
         if rel not in allowed_importers:
             continue
         aliases = _aliases(tree)
+        constants = _module_constants(tree)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -530,16 +687,16 @@ def check_process_spawn(root: Path, files: list[str]) -> list[Violation]:
             if name.split(".")[0] not in SPAWN_MODULES:
                 continue
             if rel == SELF_PATH:
-                if name not in ("subprocess.run", "subprocess.check_output") or not _is_git_ls_files_argv(node) \
-                        or _kw(node, "shell") is not None or any(kw.arg is None for kw in node.keywords):
+                if not _self_call_ok(name, node):
                     out.append(Violation(rel, node.lineno, "process-spawn",
-                                         "only subprocess.run/check_output with a literal ['git', 'ls-files', ...]"))
+                                         "only subprocess.run/check_output with a literal ['git', ..., 'ls-files', "
+                                         "'-flags'] argv and keywords from " + ", ".join(sorted(SELF_SAFE_KWARGS))))
                 continue
             if name != "subprocess.run":
                 out.append(Violation(rel, node.lineno, "process-spawn",
                                      f"'{name}' is not allowed; launch workers with subprocess.run"))
                 continue
-            missing = _worker_run_problems(node)
+            missing = _worker_run_problems(node, constants)
             if missing:
                 out.append(Violation(rel, node.lineno, "process-spawn",
                                      "subprocess.run must pass " + ", ".join(missing)))
@@ -573,12 +730,56 @@ def check_network_egress(root: Path, files: list[str]) -> list[Violation]:
                 out.append(Violation(rel, line, "network-egress", f"network module '{module}' is not allowlisted "
                                      "for this file; a new egress surface requires an ADR and allowlist edit"))
         if rel in GET_ONLY_FILES:
-            for node in ast.walk(tree):
-                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                        and node.func.attr == "request"
-                        and not (node.args and _const(node.args[0], "GET"))):
-                    out.append(Violation(rel, node.lineno, "network-egress",
-                                         "discovery lookups may only issue literal \"GET\" requests"))
+            out += _get_only_problems(rel, tree)
+    return out
+
+
+def _http_connection_receivers(tree: ast.AST, aliases: dict[str, str]) -> set[str]:
+    """Source text of names/attributes bound to an ``http.client`` connection (``conn``, ``self._conn``),
+    including ``with closing(HTTPSConnection(...)) as conn`` and annotated parameters."""
+
+    def is_connection(expr: ast.AST | None) -> bool:
+        for sub in ast.walk(expr) if expr is not None else ():
+            target = sub.func if isinstance(sub, ast.Call) else sub
+            name = _qualname(target, aliases) or ""
+            if name.startswith("http.client.") and name.endswith("Connection"):
+                return True
+        return False
+
+    receivers: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and is_connection(node.value):
+            receivers.update(ast.unparse(t) for t in node.targets)
+        elif isinstance(node, (ast.AnnAssign, ast.arg)) and is_connection(node.annotation):
+            receivers.add(node.arg if isinstance(node, ast.arg) else ast.unparse(node.target))
+        elif isinstance(node, ast.AnnAssign) and is_connection(node.value):
+            receivers.add(ast.unparse(node.target))
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None and is_connection(node.context_expr):
+            receivers.add(ast.unparse(node.optional_vars))
+    return receivers
+
+
+def _get_only_problems(rel: str, tree: ast.AST) -> list[Violation]:
+    """``.request``/``.putrequest`` must send a literal "GET" (positional or ``method="GET"``). Checked on known
+    http.client connections, on every ``putrequest``, on any call naming a literal non-GET HTTP verb, and on any
+    HTTP-shaped call (two or more positional arguments, or a ``method=``/``url=`` keyword) whatever its
+    receiver. Single-argument calls on unrelated objects (``session.request(query)``) are left alone."""
+    aliases = _aliases(tree)
+    receivers = _http_connection_receivers(tree, aliases)
+    out = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in HTTP_METHOD_CALLS):
+            continue
+        method = node.args[0] if node.args else getattr(_kw(node, "method"), "value", None)
+        verb = method.value if isinstance(method, ast.Constant) and isinstance(method.value, str) else None
+        http_shaped = len(node.args) >= 2 or any(kw.arg in ("method", "url") for kw in node.keywords)
+        known = ast.unparse(node.func.value) in receivers or node.func.attr == "putrequest" or http_shaped
+        if verb == "GET" and not any(kw.arg is None for kw in node.keywords):
+            continue
+        if known or (verb is not None and verb.upper() in HTTP_VERBS):
+            out.append(Violation(rel, node.lineno, "network-egress",
+                                 f"discovery lookups may only issue literal \"GET\" requests (.{node.func.attr})"))
     return out
 
 
@@ -589,26 +790,36 @@ def check_loopback_bind(root: Path, files: list[str]) -> list[Violation]:
         out += problems
         if tree is None:
             continue
+        aliases = _aliases(tree)
+        # Local subclasses of an *HTTPServer are servers too.
+        servers = {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)
+                   and any((_qualname(base, aliases) or "").endswith("HTTPServer") for base in node.bases)}
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in WILDCARD_HOSTS:
                 out.append(Violation(rel, node.lineno, "loopback-bind", f"wildcard address '{node.value}'"))
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
-            fname = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
-            if not fname.endswith("HTTPServer"):
+            name = _qualname(func, aliases) or (func.attr if isinstance(func, ast.Attribute) else "")
+            last = name.split(".")[-1]
+            if not (last.endswith("HTTPServer") or last in servers):
                 continue
-            target = node.args[0] if node.args else None
+            keyword = _kw(node, "server_address")
+            target = node.args[0] if node.args else getattr(keyword, "value", None)
             if not (isinstance(target, ast.Tuple) and target.elts and _const(target.elts[0], "127.0.0.1")):
                 out.append(Violation(rel, node.lineno, "loopback-bind",
-                                     f"{fname} must bind a literal ('127.0.0.1', port) address"))
+                                     f"{last} must bind a literal ('127.0.0.1', port) address"))
     return out
 
 
-def _portal_import_problem(name: str, level: int) -> str | None:
+def _portal_import_problem(name: str, level: int, rel: str = f"{PORTAL_DIR}/x.py") -> str | None:
     stdlib = set(sys.stdlib_module_names) | {"__future__"}
     if level:
-        return None if level == 1 else "relative import outside apps.portal"
+        package = rel[:-3].split("/")[:-1]  # apps/portal/sub/x.py -> ["apps", "portal", "sub"]
+        if rel.endswith("/__init__.py"):
+            package = rel[:-len("/__init__.py")].split("/")
+        anchor = package[:len(package) - (level - 1)] if level - 1 <= len(package) else []
+        return None if anchor[:2] == ["apps", "portal"] else "relative import outside apps.portal"
     parts = name.split(".")
     if parts[0] in stdlib:
         return None
@@ -625,8 +836,7 @@ def _portal_import_problem(name: str, level: int) -> str | None:
 
 def check_portal_boundary(root: Path, files: list[str]) -> list[Violation]:
     out: list[Violation] = []
-    portal_py = [rel for rel in files if rel.endswith(".py") and rel.startswith(PORTAL_DIR + "/")
-                 and rel.count("/") == PORTAL_DIR.count("/") + 1]
+    portal_py = [rel for rel in files if rel.endswith(".py") and rel.startswith(PORTAL_DIR + "/")]
     for rel in portal_py:
         tree, problems = _parse(root, rel)
         out += problems
@@ -644,21 +854,21 @@ def check_portal_boundary(root: Path, files: list[str]) -> list[Violation]:
                 module = node.module or ""
                 for alias in node.names:
                     full = f"{module}.{alias.name}" if module else alias.name
-                    problem = _portal_import_problem(full, node.level)
+                    problem = _portal_import_problem(full, node.level, rel)
                     if (problem is None and module.split(".")[0] not in sys.stdlib_module_names
                             and alias.name in PORTAL_FORBIDDEN_NAMES):
                         problem = f"'{alias.name}' reads private lab state"
                     if problem:
                         out.append(Violation(rel, node.lineno, "portal-boundary", problem))
-    portal_js = root / PORTAL_JS
-    if portal_js.is_file() and not portal_js.is_symlink():
-        text = strip_js_comments(portal_js.read_text(encoding="utf-8"))
-        for token in PORTAL_JS_FORBIDDEN:
-            start = 0
-            while (index := text.find(token, start)) >= 0:
-                out.append(Violation(PORTAL_JS, text.count("\n", 0, index) + 1, "portal-boundary",
-                                     f"portal.js must not use '{token}'"))
-                start = index + len(token)
+    for rel in (rel for rel in files if rel.startswith(PORTAL_DIR + "/") and rel.endswith((".js", ".mjs"))):
+        text = strip_js_comments((root / rel).read_text(encoding="utf-8"))
+        for label, pattern in PORTAL_JS_FORBIDDEN:
+            for match in pattern.finditer(text):
+                out.append(Violation(rel, _line(text, match.start()), "portal-boundary",
+                                     f"portal scripts must not use '{label}'"))
+        for match in JS_BRACKET_RE.finditer(text):
+            out.append(Violation(rel, _line(text, match.start()), "portal-boundary",
+                                 f"portal scripts must not reach '{match.group(2)}' by bracket access"))
     return out
 
 
@@ -684,6 +894,8 @@ def check_private_artifacts(tracked: list[str]) -> list[Violation]:
         name = parts[-1]
         if len(parts) > 1 and parts[0] in PRIVATE_TOP_DIRS:
             out.append(Violation(rel, 1, "private-artifact", f"tracked path inside private '{parts[0]}/'"))
+        elif private := next((p for p in parts[:-1] if p in PRIVATE_ANY_DIRS), None):
+            out.append(Violation(rel, 1, "private-artifact", f"tracked path inside private '{private}/'"))
         elif name not in PRIVATE_NAME_ALLOWLIST and PRIVATE_NAME_RE.search(name):
             out.append(Violation(rel, 1, "private-artifact", "tracked environment, key or database file"))
     return out
@@ -695,16 +907,12 @@ def check_secrets(root: Path, tracked: list[str]) -> list[Violation]:
         path = root / rel
         if path.is_symlink() or not path.is_file():
             continue
-        text = _read_text(root, rel)
-        if text is None:
-            continue
-        for label, pattern in SECRET_PATTERNS:
-            for match in pattern.finditer(text):
-                line = text.count("\n", 0, match.start()) + 1
-                out.append(Violation(rel, line, "secret", f"possible {label} '{match.group()[:4]}…' (redacted)"))
-        if not rel.startswith(HOME_PATH_EXEMPT):
-            for match in HOME_PATH_RE.finditer(text):
-                line = text.count("\n", 0, match.start()) + 1
+        check_home = not rel.startswith(HOME_PATH_EXEMPT)
+        for line, text in _iter_text_lines(path):
+            for label, pattern in SECRET_PATTERNS:
+                for match in pattern.finditer(text):
+                    out.append(Violation(rel, line, "secret", f"possible {label} '{match.group()[:4]}…' (redacted)"))
+            if check_home and HOME_PATH_RE.search(text):
                 out.append(Violation(rel, line, "secret", "personal home-directory path (redacted)"))
     return out
 
@@ -714,28 +922,37 @@ def check_secrets(root: Path, tracked: list[str]) -> list[Violation]:
 # ---------------------------------------------------------------------------------------------------
 
 
-def strip_js_comments(text: str) -> str:
-    """Blank out // and /* */ comments (keeping newlines and string/template literals intact)."""
+_REGEX_PRECEDERS = set("(,=:[!&|?{};+-*%<>~^")
+_REGEX_KEYWORDS = {"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw",
+                   "yield", "await", "instanceof"}
+_URL_SCHEME_TAIL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:$")
+
+
+def strip_js_comments(text: str, *, blank_strings: bool = False) -> str:
+    """Blank out ``//`` and ``/* */`` comments, keeping newlines (so line numbers hold).
+
+    String, template and regex literals are recognised so that ``"//"``, ``/[/]/`` or ``/https?:\\/\\//`` are
+    not read as comments, and ``scheme://`` (a URL in JSX text) never starts one. With ``blank_strings`` the
+    contents of string and template literals are blanked too (quotes kept), for "is this real code" checks.
+    """
     out: list[str] = []
     i, n = 0, len(text)
-    quote: str | None = None
+    last = ""  # last significant (non-space) code token: one char, or a keyword/identifier
+
+    def blank(chunk: str) -> str:
+        return "".join(c if c == "\n" else " " for c in chunk)
+
     while i < n:
         ch = text[i]
-        if quote:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == quote or (ch == "\n" and quote != "`"):
-                quote = None
-            i += 1
-            continue
         if ch in "'\"`":
-            quote = ch
-            out.append(ch)
-            i += 1
-        elif text.startswith("//", i):
+            j = i + 1
+            while j < n and text[j] != ch and not (ch != "`" and text[j] == "\n"):
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            out.append(ch + blank(text[i + 1:j - 1]) + text[j - 1] if blank_strings and j - i >= 2
+                       else text[i:j])
+            i, last = j, "str"
+        elif text.startswith("//", i) and not _URL_SCHEME_TAIL.search(text[max(0, i - 40):i]):
             end = text.find("\n", i)
             end = n if end < 0 else end
             out.append(" " * (end - i))
@@ -743,10 +960,41 @@ def strip_js_comments(text: str) -> str:
         elif text.startswith("/*", i):
             end = text.find("*/", i + 2)
             end = n if end < 0 else end + 2
-            out.append("".join(c if c == "\n" else " " for c in text[i:end]))
+            out.append(blank(text[i:end]))
             i = end
+        elif ch == "/" and (last == "" or last in _REGEX_PRECEDERS or last in _REGEX_KEYWORDS):
+            j, in_class = i + 1, False
+            while j < n and text[j] != "\n":
+                c = text[j]
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == "[":
+                    in_class = True
+                elif c == "]":
+                    in_class = False
+                elif c == "/" and not in_class:
+                    break
+                j += 1
+            if j < n and text[j] == "/":  # a complete regex literal; take its flags too
+                j += 1
+                while j < n and (text[j].isalnum() or text[j] == "_"):
+                    j += 1
+                out.append(text[i:j])
+                i, last = j, "regex"
+            else:  # not a regex after all (division at line end): emit as code
+                out.append(ch)
+                i, last = i + 1, ch
+        elif ch.isalnum() or ch in "_$":
+            j = i
+            while j < n and (text[j].isalnum() or text[j] in "_$"):
+                j += 1
+            out.append(text[i:j])
+            i, last = j, text[i:j]
         else:
             out.append(ch)
+            if not ch.isspace():
+                last = ch
             i += 1
     return "".join(out)
 
@@ -796,10 +1044,22 @@ def raw_control_counts(root: Path, files: list[str]) -> dict[str, int]:
     return counts
 
 
-def check_ui_raw_controls(root: Path, files: list[str], baseline: dict[str, int] | None = None) -> list[Violation]:
+def check_ui_raw_controls(root: Path, files: list[str], baseline: dict[str, int] | None = None,
+                          max_total: int | None = None) -> list[Violation]:
     baseline = RAW_CONTROL_BASELINE if baseline is None else baseline
+    max_total = RAW_CONTROL_MAX_TOTAL if max_total is None else max_total
     out = []
     counts = raw_control_counts(root, files)
+    total = sum(counts.values())
+    if total > max_total:
+        out.append(Violation(UI_SRC, 1, "ui-raw-control",
+                             f"{total} raw form controls in total exceed RAW_CONTROL_MAX_TOTAL {max_total}; "
+                             "replace them with ODS design-system primitives (the per-file baseline and the total "
+                             "ceiling may only go down)"))
+    if max_total > sum(baseline.values()):
+        out.append(Violation(UI_SRC, 1, "ui-raw-control",
+                             f"RAW_CONTROL_MAX_TOTAL {max_total} is above the per-file baseline sum "
+                             f"{sum(baseline.values())}; lower the ceiling to match"))
     for rel, hits in sorted(counts.items()):
         allowed = baseline.get(rel, 0)
         if hits > allowed:
@@ -819,13 +1079,14 @@ def check_ui_ds_boundary(root: Path, files: list[str]) -> list[Violation]:
     for rel in _ui_files(files, (".ts", ".tsx"), include_tests=True):
         if rel.startswith(DS_DIR):
             continue
-        text = strip_js_comments((root / rel).read_text(encoding="utf-8"))
+        source = (root / rel).read_text(encoding="utf-8")
+        text = strip_js_comments(source)
         if rel not in DS_DEEP_IMPORT_ALLOWED:
             for match in DS_DEEP_IMPORT_RE.finditer(text):
                 out.append(Violation(rel, _line(text, match.start()), "ds-boundary",
                                      "import primitives from the design-system barrel, not design-system/primitives"))
         overlay = OVERLAY_RE.search(text) if rel in production else None
-        if overlay and not FOCUS_TRAP_RE.search(text):
+        if overlay and not FOCUS_TRAP_RE.search(strip_js_comments(source, blank_strings=True)):
             out.append(Violation(rel, _line(text, overlay.start()), "overlay-trap",
                                  "dialog or aria-modal surface must call useFocusTrap"))
     css = root / UI_INDEX_CSS
@@ -918,23 +1179,27 @@ def _markdown_prose_lines(text: str) -> list[str]:
 
 
 def _markdown_links(text: str) -> list[tuple[int, str]]:
-    links = []
-    for number, line in enumerate(_markdown_prose_lines(text), 1):
-        line = re.sub(r"(`+)(?:(?!\1).)+?\1", lambda m: " " * len(m.group()), line)
-        for match in MD_LINK_RE.finditer(line):
-            links.append((number, match.group(1)))
+    """``(line, target)`` for inline links (link text may span lines) and reference definitions,
+    ignoring fenced code blocks and inline code spans."""
+    lines = [re.sub(r"(`+)(?:(?!\1).)+?\1", lambda m: " " * len(m.group()), line)
+             for line in _markdown_prose_lines(text)]
+    prose = "\n".join(lines)
+    links = [(_line(prose, match.start()), match.group(1)) for match in MD_LINK_RE.finditer(prose)]
+    for number, line in enumerate(lines, 1):
         ref = MD_REFDEF_RE.match(line)
         if ref:
             links.append((number, ref.group(1)))
-    return links
+    return sorted(links)
 
 
 def check_doc_refs(root: Path, tracked: list[str],
                    legacy: set[tuple[str, str]] | None = None) -> list[Violation]:
-    legacy = LEGACY_KNOWN_BROKEN_REFS if legacy is None else legacy
+    legacy = set(LEGACY_KNOWN_BROKEN_REFS if legacy is None else legacy)  # `{}` (empty) is a valid end state
     broken: list[tuple[str, int, str, str]] = []
     anchor_cache: dict[str, set[str]] = {}
     root_resolved = root.resolve()
+    tracked_set = set(tracked)
+    tracked_dirs = {"/".join(p.split("/")[:k]) for p in tracked for k in range(1, p.count("/") + 1)}
 
     def anchors_of(rel: str) -> set[str]:
         if rel not in anchor_cache:
@@ -976,6 +1241,9 @@ def check_doc_refs(root: Path, tracked: list[str],
                     broken.append((rel, number, target, "link target does not exist"))
                     continue
                 dest_rel = resolved.relative_to(root_resolved).as_posix()
+                if dest_rel not in tracked_set and dest_rel not in tracked_dirs and dest_rel != ".":
+                    broken.append((rel, number, target, "link target is not tracked by git"))
+                    continue
             else:
                 dest_rel = rel
             if anchor and dest_rel.lower().endswith(".md"):
